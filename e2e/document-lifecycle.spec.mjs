@@ -37,6 +37,33 @@ test.beforeEach(async ({ page }) => {
   await openApp(page);
 });
 
+test("new document cancel closes without creating a draft, and create still works", async ({ page }) => {
+  await editor(page).fill("Existing draft stays put.");
+  await titleInput(page).fill("Existing draft");
+  await page.getByRole("button", { name: "Documents" }).click({ force: true });
+  await waitForAppReady(page);
+  await expect(page.locator(".document-card-title").first()).toBeVisible();
+  const initialTitles = await page.locator(".document-card-title").allTextContents();
+  expect(initialTitles.length).toBeGreaterThan(0);
+
+  await page.getByRole("button", { name: "New document" }).click();
+  const dialog = page.getByRole("dialog", { name: "New document" });
+  await expect(dialog).toBeVisible();
+  await page.getByLabel("Document title").fill("Must not be created");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".document-card-title")).toHaveCount(initialTitles.length);
+  await expect(page.locator(".document-card-title", { hasText: "Must not be created" })).toHaveCount(0);
+
+  // The same dialog still submits normally when the writer chooses Create.
+  await page.getByRole("button", { name: "New document" }).click();
+  await page.getByLabel("Document title").fill("Created after cancel");
+  await page.getByRole("button", { name: "Create document" }).click();
+  await expect(editor(page)).toBeVisible();
+  await expect(titleInput(page)).toHaveValue("Created after cancel");
+});
+
 test("document lifecycle: create, type, autosave, switch, refresh restores last-opened", async ({ page }) => {
   // Document A
   await editor(page).fill("Alpha body text for document A.");

@@ -130,6 +130,13 @@ const toneOptions = [
   { value: "casual", label: "Casual" },
 ];
 
+const readingLevelOptions = [
+  { value: "", label: "Any reader" },
+  { value: "accessible", label: "Accessible" },
+  { value: "default", label: "General adult" },
+  { value: "technical", label: "Technical" },
+];
+
 const documentTypeOptions = [
   { value: "", label: "No type" },
   { value: "essay", label: "Essay" },
@@ -250,6 +257,7 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
           <GoalSelect label="Audience" value={props.goals.audience} options={audienceOptions} onChange={(value) => props.onGoalChange({ audience: value as WritingGoals["audience"] })} />
           <GoalSelect label="Intent" value={props.goals.intent} options={intentOptions} onChange={(value) => props.onGoalChange({ intent: value as WritingGoals["intent"] })} />
           <GoalSelect label="Tone" value={props.goals.tone} options={toneOptions} onChange={(value) => props.onGoalChange({ tone: value as WritingGoals["tone"] })} />
+          <GoalSelect label="Reading" value={props.goals.readingLevel ?? ""} options={readingLevelOptions} onChange={(value) => props.onGoalChange({ readingLevel: value ? (value as WritingGoals["readingLevel"]) : undefined })} />
           <GoalSelect label="Type" value={props.goals.documentType ?? ""} options={documentTypeOptions} onChange={(value) => props.onGoalChange({ documentType: value ? (value as WritingGoals["documentType"]) : undefined })} />
           <GoalSelect label="Length" value={props.goals.targetLength ? String(props.goals.targetLength) : ""} options={[{ value: "", label: "Any" }, { value: "300", label: "~300 words" }, { value: "600", label: "~600 words" }, { value: "1200", label: "~1,200 words" }, { value: "2500", label: "~2,500 words" }]} onChange={(value) => props.onGoalChange({ targetLength: value ? Number(value) : undefined })} />
           <GoalSelect label="English" value={props.dialect} options={[{ value: "en-GB", label: "British" }, { value: "en-US", label: "American" }]} onChange={(value) => props.onDialectChange(value as Dialect)} />

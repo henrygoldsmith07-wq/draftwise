@@ -236,7 +236,18 @@ export function recordSnapshot(document: StoredDocument, reason: DocumentSnapsho
     || (!last && document.draft.trim().length > 0)
     || (last && last.text !== document.draft && now - last.createdAt >= SNAPSHOT_MIN_INTERVAL_MS);
   if (!shouldSnapshot) return document;
-  const snapshot: DocumentSnapshot = { id: `snap-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`, text: document.draft, title: document.title, createdAt: now, reason };
+  // A checkpoint id is how the history view previews, restores and duplicates a
+  // version. Reusing one would make every lookup resolve to the first snapshot
+  // with that id, so the writer could restore a different version than the one
+  // they picked. Mint until the id is genuinely new within this document.
+  const existingIds = new Set(document.snapshots.map((item) => item.id));
+  const base = `snap-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  let id = base;
+  // Bounded: even a constant/rigged random source terminates, because the
+  // counter is part of the id and there are at most MAX_SNAPSHOTS_PER_DOCUMENT
+  // existing ids to clash with.
+  for (let attempt = 1; existingIds.has(id); attempt += 1) id = `${base}-${attempt}`;
+  const snapshot: DocumentSnapshot = { id, text: document.draft, title: document.title, createdAt: now, reason };
   const snapshots = [...document.snapshots, snapshot].slice(-MAX_SNAPSHOTS_PER_DOCUMENT);
   return { ...document, snapshots };
 }
@@ -248,13 +259,28 @@ export function sanitiseStoredDocument(value: unknown): StoredDocument | null {
   const createdAt = typeof record.createdAt === "number" && Number.isFinite(record.createdAt) ? record.createdAt : Date.now();
   const updatedAt = typeof record.updatedAt === "number" && Number.isFinite(record.updatedAt) ? record.updatedAt : createdAt;
   const draft = typeof record.draft === "string" ? record.draft : "";
+  // Stored snapshots can come from older versions or hand-edited backups with
+  // no id, or with two entries sharing one. The history view keys rows, previews
+  // and restore actions by snapshot.id, so duplicates would silently target the
+  // wrong checkpoint. Give every surviving snapshot a distinct id.
+  const usedSnapshotIds = new Set<string>();
   const snapshots = Array.isArray(record.snapshots)
     ? record.snapshots.flatMap((item): DocumentSnapshot[] => {
       if (!item || typeof item !== "object") return [];
       const snapshot = item as Record<string, unknown>;
       if (typeof snapshot.text !== "string") return [];
+      let id = typeof snapshot.id === "string" && snapshot.id ? snapshot.id : "";
+      if (!id || usedSnapshotIds.has(id)) {
+        const base = `snap-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        id = base;
+        // Bounded even when the random source is constant (tests, rigged input):
+        // the counter becomes part of the id and at most one bump per existing
+        // snapshot is needed.
+        for (let attempt = 1; usedSnapshotIds.has(id); attempt += 1) id = `${base}-${attempt}`;
+      }
+      usedSnapshotIds.add(id);
       return [{
-        id: typeof snapshot.id === "string" ? snapshot.id : `snap-${Date.now().toString(36)}`,
+        id,
         text: snapshot.text,
         title: typeof snapshot.title === "string" ? snapshot.title : "Untitled draft",
         createdAt: typeof snapshot.createdAt === "number" && Number.isFinite(snapshot.createdAt) ? snapshot.createdAt : createdAt,
@@ -268,7 +294,11 @@ export function sanitiseStoredDocument(value: unknown): StoredDocument | null {
     draft,
     createdAt,
     updatedAt,
-    wordCount: typeof record.wordCount === "number" && Number.isFinite(record.wordCount) ? record.wordCount : countWords(draft),
+    // wordCount is derived from the draft, never trusted from storage: a stale
+    // or hostile stored value would show a false count in the library, drive a
+    // wrong length-goal progress meter, and stop a blank draft counting as a
+    // fresh first run. Recompute it so every loaded document is self-consistent.
+    wordCount: countWords(draft),
     snapshots,
     ...(isDocumentReview(record.review) ? { review: record.review } : {}),
     // Stored data is untrusted: malformed goals are dropped and the document

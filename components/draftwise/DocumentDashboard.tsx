@@ -1,11 +1,12 @@
 "use client";
 
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Copy, FilePlus2, FileText, History, Search, Trash2, Upload, Download } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { documentMatchesQuery, type DocumentReview, type DocumentSummary, type StoredDocument } from "@/lib/documents";
+import { menuFocusIndex } from "@/lib/menu-navigation";
 import { formatRelativeTime as formatRelative } from "@/lib/time";
 
 /**
@@ -31,6 +32,40 @@ function HighlightedExcerpt({ text, query }: { text: string; query: string }) {
   return <>{text.slice(0, index)}<mark>{text.slice(index, index + needle.length)}</mark>{text.slice(index + needle.length)}</>;
 }
 
+/** Inline destructive confirmation: safe initial focus and a scoped Escape. */
+function DeleteConfirmActions({ title, onConfirm, onCancel }: {
+  title: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const descriptionId = useId();
+
+  useEffect(() => {
+    cancelRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  return (
+    <div
+      className="delete-confirm-actions"
+      role="group"
+      aria-label={`Confirm deletion of ${title}`}
+      aria-describedby={descriptionId}
+      style={{ display: "inline-flex", gap: 3 }}
+      onKeyDownCapture={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+      }}
+    >
+      <span id={descriptionId} className="sr-only">Delete this draft? Cancel keeps it in your library.</span>
+      <Button size="sm" variant="destructive" onClick={onConfirm}>Confirm delete</Button>
+      <Button ref={cancelRef} size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
+    </div>
+  );
+}
+
 export function DocumentDashboard({ summaries, documents, activeId, importError, loading, onOpen, onNew, onSample, onDuplicate, onDelete, onImport, onExport, onHistory }: {
   summaries: DocumentSummary[];
   /** Full documents, so search can look past the card's opening excerpt. */
@@ -53,6 +88,41 @@ export function DocumentDashboard({ summaries, documents, activeId, importError,
   const [query, setQuery] = useState("");
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [openExportId, setOpenExportId] = useState<string | null>(null);
+  const newDocumentRef = useRef<HTMLButtonElement | null>(null);
+
+  const cancelDelete = (id: string) => {
+    setPendingDelete(null);
+    requestAnimationFrame(() => {
+      document.getElementById(`delete-trigger-${id}`)?.focus({ preventScroll: true });
+    });
+  };
+
+  const confirmDelete = (id: string) => {
+    onDelete(id);
+    setPendingDelete(null);
+    requestAnimationFrame(() => {
+      const nextDocument = document.querySelector<HTMLButtonElement>(".document-card-main");
+      const target = nextDocument ?? newDocumentRef.current;
+      target?.focus({ preventScroll: true });
+    });
+  };
+
+  const openExportMenu = (id: string, key: string, trigger: HTMLButtonElement) => {
+    const dropdown = trigger.closest<HTMLElement>(".export-dropdown");
+    const items = Array.from(dropdown?.querySelectorAll<HTMLButtonElement>(".dropdown-item") ?? []);
+    const index = menuFocusIndex(key, -1, items.length);
+    if (index === null) return;
+    setOpenExportId(id);
+    requestAnimationFrame(() => items[index]?.focus());
+  };
+
+  const selectExport = (id: string, format: "txt" | "md" | "pdf", item: HTMLButtonElement) => {
+    const trigger = item.closest<HTMLElement>(".export-dropdown")?.querySelector<HTMLButtonElement>("button");
+    onExport(id, format);
+    setOpenExportId(null);
+    trigger?.focus();
+  };
+
   // Fresh installs (and writers who deleted everything) own no words yet.
   // That is the moment for an explicit choice — blank page or sample —
   // instead of foreign prose or a bare empty state.
@@ -103,7 +173,7 @@ export function DocumentDashboard({ summaries, documents, activeId, importError,
   // surrounding context. The remote `HighlightedExcerpt`/`matchingExcerpt`
   // pair renders the same match via a shared helper; it stays defined above but
   // is redundant with the inline renderer, so this side's version is used.
-  return <section className="full-view"><div className="full-view-heading"><div><p className="eyebrow">Your drafts</p><h1>Everything you have written, on this device.</h1><p>Drafts are stored locally in your browser. No account, no sync, no upload.</p></div><div className="heading-actions"><Button onClick={onNew}><FilePlus2 size={15} /> New document</Button></div></div><div className="dashboard-toolbar"><label className="dashboard-search"><Search size={15} /><Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search titles and text" aria-label="Search documents" /></label><label className="dashboard-import"><Upload size={14} /> Import .txt or .md<input type="file" accept=".txt,.md,.markdown,text/plain,text/markdown" onChange={(event) => { const file = event.target.files?.[0]; if (file) onImport(file); event.target.value = ""; }} /></label></div><p className="sr-only" role="alert">{importError ?? ""}</p>{importError ? <div className="import-error">{importError}</div> : null}{loading ? (<><p className="sr-only" role="status">Loading your drafts…</p><div className="document-grid" aria-hidden="true">{[0, 1, 2].map((index) => (<div key={index} className="document-card skeleton-card" data-testid={`skeleton-document-${index}`}><span className="skeleton-line skeleton-line-title" data-testid="skeleton-line-title" /><span className="skeleton-line" data-testid="skeleton-line-excerpt" /><span className="skeleton-line skeleton-line-short" data-testid="skeleton-line-meta" /></div>))}</div></>) : null}{!loading && isFresh ? (<div className="welcome-panel"><h2>Start with a blank page.</h2><p>Draftwise opens here, on your documents — never inside sample text pretending to be your draft. Write something of your own, or load the sample to see what analysis looks like.</p><div className="welcome-actions"><Button onClick={onNew}><FilePlus2 size={15} /> Start writing</Button><Button variant="outline" onClick={onSample}>Try the sample text</Button></div></div>) : null}{!loading ? <div className="document-grid">{filtered.map((document) => <article key={document.id} className={`document-card ${document.id === activeId ? "is-active" : ""}`}><button type="button" className="document-card-main" onClick={() => onOpen(document.id)}><span className="document-card-title"><FileText size={15} /> {document.title}</span><span className="document-card-excerpt">{excerptFor(document)}</span><span className="document-card-meta">{document.wordCount.toLocaleString("en-GB")} words · edited {formatRelative(document.updatedAt)}</span>{document.goals || document.dialect ? <span className="document-card-meta">Goals: {[document.goals?.audience, document.goals?.intent, document.goals?.tone].filter(Boolean).join(" · ")}{document.dialect ? ` · ${document.dialect === "en-GB" ? "British English" : "American English"}` : ""}</span> : null}<span className={document.review && document.review.worthMaking > 0 ? "document-card-review has-work" : "document-card-review"}>{reviewLabel(document.review)}</span>{document.id === activeId ? <Badge className="local-badge">Open</Badge> : null}</button><div className="document-card-actions">
+  return <section className="full-view"><div className="full-view-heading"><div><p className="eyebrow">Your drafts</p><h1>Everything you have written, on this device.</h1><p>Drafts are stored locally in your browser. No account, no sync, no upload.</p></div><div className="heading-actions"><Button ref={newDocumentRef} onClick={onNew}><FilePlus2 size={15} /> New document</Button></div></div><div className="dashboard-toolbar"><label className="dashboard-search"><Search size={15} /><Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search titles and text" aria-label="Search documents" /></label><label className="dashboard-import"><Upload size={14} /> Import .txt or .md<input type="file" accept=".txt,.md,.markdown,text/plain,text/markdown" onChange={(event) => { const file = event.target.files?.[0]; if (file) onImport(file); event.target.value = ""; }} /></label></div><p className="sr-only" role="alert">{importError ?? ""}</p>{importError ? <div className="import-error">{importError}</div> : null}{loading ? (<><p className="sr-only" role="status">Loading your drafts…</p><div className="document-grid" aria-hidden="true">{[0, 1, 2].map((index) => (<div key={index} className="document-card skeleton-card" data-testid={`skeleton-document-${index}`}><span className="skeleton-line skeleton-line-title" data-testid="skeleton-line-title" /><span className="skeleton-line" data-testid="skeleton-line-excerpt" /><span className="skeleton-line skeleton-line-short" data-testid="skeleton-line-meta" /></div>))}</div></>) : null}{!loading && isFresh ? (<div className="welcome-panel"><h2>Start with a blank page.</h2><p>Draftwise opens here, on your documents — never inside sample text pretending to be your draft. Write something of your own, or load the sample to see what analysis looks like.</p><div className="welcome-actions"><Button onClick={onNew}><FilePlus2 size={15} /> Start writing</Button><Button variant="outline" onClick={onSample}>Try the sample text</Button></div></div>) : null}{!loading ? <div className="document-grid">{filtered.map((document) => <article key={document.id} className={`document-card ${document.id === activeId ? "is-active" : ""}`}><button type="button" className="document-card-main" onClick={() => onOpen(document.id)}><span className="document-card-title"><FileText size={15} /> {document.title}</span><span className="document-card-excerpt">{excerptFor(document)}</span><span className="document-card-meta">{document.wordCount.toLocaleString("en-GB")} words · edited {formatRelative(document.updatedAt)}</span>{document.goals || document.dialect ? <span className="document-card-meta">Goals: {[document.goals?.audience, document.goals?.intent, document.goals?.tone].filter(Boolean).join(" · ")}{document.dialect ? ` · ${document.dialect === "en-GB" ? "British English" : "American English"}` : ""}</span> : null}<span className={document.review && document.review.worthMaking > 0 ? "document-card-review has-work" : "document-card-review"}>{reviewLabel(document.review)}</span>{document.id === activeId ? <Badge className="local-badge">Open</Badge> : null}</button><div className="document-card-actions">
   <Button size="sm" variant="ghost" aria-label={`Version history for ${document.title}`} onClick={() => onHistory(document.id)}>
     <History size={13} />
   </Button>
@@ -116,66 +186,100 @@ export function DocumentDashboard({ summaries, documents, activeId, importError,
       if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpenExportId(null);
     }}
     onKeyDown={(event) => {
-      if (event.key === "Escape" && openExportId === document.id) {
+      if (openExportId !== document.id) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
         event.stopPropagation();
         setOpenExportId(null);
         event.currentTarget.querySelector<HTMLButtonElement>("button")?.focus();
+        return;
       }
+      if (event.key === "Tab") {
+        setOpenExportId(null);
+        return;
+      }
+      const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(".dropdown-item"));
+      const currentIndex = items.indexOf(event.target as HTMLButtonElement);
+      if (currentIndex < 0) return;
+      const nextIndex = menuFocusIndex(event.key, currentIndex, items.length);
+      if (nextIndex === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      items[nextIndex]?.focus();
     }}
   >
     <Button
       size="sm"
       variant="ghost"
+      id={`export-trigger-${document.id}`}
       aria-label={`Export ${document.title}`}
       aria-haspopup="menu"
       aria-expanded={openExportId === document.id}
       aria-controls={`export-menu-${document.id}`}
       title="Export options"
-      onClick={() => setOpenExportId((current) => current === document.id ? null : document.id)}
+      onClick={(event) => {
+        if (event.detail === 0) {
+          openExportMenu(document.id, "ArrowDown", event.currentTarget);
+          return;
+        }
+        setOpenExportId((current) => current === document.id ? null : document.id);
+      }}
       onKeyDown={(event) => {
-        if (event.key === "ArrowDown") {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
-          const trigger = event.currentTarget;
-          setOpenExportId(document.id);
-          requestAnimationFrame(() => {
-            trigger.closest(".export-dropdown")?.querySelector<HTMLButtonElement>(".dropdown-item")?.focus();
-          });
+          event.stopPropagation();
+          openExportMenu(document.id, event.key, event.currentTarget);
         }
       }}
     >
       <Download size={13} />
     </Button>
-    <div className="dropdown-menu" role="menu" id={`export-menu-${document.id}`}>
+    <div
+      className="dropdown-menu"
+      role="menu"
+      id={`export-menu-${document.id}`}
+      aria-labelledby={`export-trigger-${document.id}`}
+    >
       <button
         className="dropdown-item"
         role="menuitem"
-        onClick={() => { onExport(document.id, "md"); setOpenExportId(null); }}
+        tabIndex={-1}
+        onClick={(event) => selectExport(document.id, "md", event.currentTarget)}
       >
         Export as Markdown (.md)
       </button>
       <button
         className="dropdown-item"
         role="menuitem"
-        onClick={() => { onExport(document.id, "txt"); setOpenExportId(null); }}
+        tabIndex={-1}
+        onClick={(event) => selectExport(document.id, "txt", event.currentTarget)}
       >
         Export as Plain Text (.txt)
       </button>
       <button
         className="dropdown-item"
         role="menuitem"
-        onClick={() => { onExport(document.id, "pdf"); setOpenExportId(null); }}
+        tabIndex={-1}
+        onClick={(event) => selectExport(document.id, "pdf", event.currentTarget)}
       >
         Export as PDF (.pdf)
       </button>
     </div>
   </div>
   {pendingDelete === document.id ? (
-    <>
-      <Button size="sm" variant="destructive" onClick={() => { onDelete(document.id); setPendingDelete(null);}}>Confirm delete</Button>
-      <Button size="sm" variant="ghost" onClick={() => setPendingDelete(null)}>Cancel</Button>
-    </>
+    <DeleteConfirmActions
+      title={document.title}
+      onConfirm={() => confirmDelete(document.id)}
+      onCancel={() => cancelDelete(document.id)}
+    />
   ) : (
-    <Button size="sm" variant="ghost" aria-label={`Delete ${document.title}`} onClick={() => setPendingDelete(document.id)}>
+    <Button
+      id={`delete-trigger-${document.id}`}
+      size="sm"
+      variant="ghost"
+      aria-label={`Delete ${document.title}`}
+      onClick={() => setPendingDelete(document.id)}
+    >
       <Trash2 size={13} />
     </Button>
   )}

@@ -15,7 +15,7 @@ export async function waitForAppReady(page) {
   // the dashboard.
   await expect(page.locator(".saved-dot")).toHaveAttribute(
     "title",
-    /Saved|Unsaved|Storage|Could not|Saving/u,
+    /Saved|Unsaved|Storage|Could not|Saving|Loading|Another tab/u,
     { timeout: 30_000 },
   );
 }

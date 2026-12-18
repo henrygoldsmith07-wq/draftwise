@@ -5,6 +5,7 @@ import {
 } from "./documents.ts";
 import { ACTIVITY_STORAGE_KEY } from "./writing-activity.ts";
 import { PENDING_DELETIONS_STORAGE_KEY } from "./document-lifecycle.ts";
+import { CONFLICT_RECORDS_STORAGE_KEY, CONFLICT_STORAGE_KEY } from "./conflict-recovery.ts";
 import { clearWorkspaceStorage, type WorkspaceStorage } from "./workspace-storage.ts";
 
 /**
@@ -77,6 +78,18 @@ export async function clearAllLocalData(options: ClearLocalDataOptions = {}) {
       storage.removeItem(PENDING_DELETIONS_STORAGE_KEY);
     } catch (error) {
       errors.push(error instanceof Error ? error.message : "Failed to clear pending deletions");
+    }
+  }
+
+  // 3d. Unresolved conflict records, including the legacy single-key format.
+  // Otherwise "clear everything" would reopen an old conflict against the
+  // fresh first-run draft and surface text from drafts that no longer exist.
+  if (storage) {
+    try {
+      storage.removeItem(CONFLICT_RECORDS_STORAGE_KEY);
+      storage.removeItem(CONFLICT_STORAGE_KEY);
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : "Failed to clear draft conflicts");
     }
   }
 

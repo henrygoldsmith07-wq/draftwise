@@ -52,6 +52,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
+/**
+ * Terminology keys are writer-chosen words, so one may legitimately be named
+ * after an Object.prototype property ("toString", "constructor", "valueOf").
+ * The `in` operator would mistake those inherited properties for terms already
+ * present and drop the entry; plain assignment has the same problem for
+ * "__proto__". Check and write own data properties instead so every term in a
+ * profile export survives the import it pays for.
+ */
+function hasTerm(target: object, from: string): boolean {
+  return Object.prototype.hasOwnProperty.call(target, from);
+}
+
+function setTerm(target: Record<string, string>, from: string, to: string): void {
+  Object.defineProperty(target, from, { value: to, enumerable: true, configurable: true, writable: true });
+}
+
 function cleanWordList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -72,8 +88,8 @@ function cleanTerminology(value: unknown): Record<string, string> {
     if (typeof replacement !== "string") continue;
     const from = key.trim().slice(0, MAX_WORD_CHARS);
     const to = replacement.trim().slice(0, MAX_WORD_CHARS);
-    if (!from || !to || from in terms) continue;
-    terms[from] = to;
+    if (!from || !to || hasTerm(terms, from)) continue;
+    setTerm(terms, from, to);
     if (Object.keys(terms).length >= MAX_TERMS) break;
   }
   return terms;
@@ -172,8 +188,8 @@ export function importProfile(current: StylePreferences, fileText: string): Prof
   const terminology = { ...current.preferredTerminology };
   let termsAdded = 0;
   for (const [from, to] of Object.entries(terms)) {
-    if (from in terminology) continue;
-    terminology[from] = to;
+    if (hasTerm(terminology, from)) continue;
+    setTerm(terminology, from, to);
     termsAdded += 1;
   }
 

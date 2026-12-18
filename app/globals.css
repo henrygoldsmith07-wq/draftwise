@@ -478,6 +478,36 @@ button { cursor: pointer; }
 .writing-profile-import { display: inline-flex; align-items: center; gap: 6px; height: 27px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 12px; font-weight: 550; cursor: pointer; }
 .writing-profile-import:hover { border-color: color-mix(in srgb, var(--mint-deep) 45%, var(--border)); }
 
+/* In-draft find and replace. It uses the same tokens as the rest of the app so
+   the dialog inherits either theme without a separate dark palette. */
+.find-replace-form { display: grid; gap: 12px; }
+.find-replace-field { display: grid; gap: 5px; font-size: 11.5px; font-weight: 600; color: var(--ink); }
+.find-replace-field input { width: 100%; }
+.find-replace-options { display: flex; flex-wrap: wrap; gap: 14px; font-size: 11.5px; color: var(--ink-soft); }
+.find-replace-options label { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; cursor: pointer; }
+.find-replace-options input { min-width: 16px; min-height: 16px; accent-color: var(--mint-deep); }
+.find-replace-status { margin: 0; font-size: 12px; font-weight: 650; color: var(--ink); }
+.find-replace-hint { margin: -6px 0 0; font-size: 10.5px; line-height: 1.5; color: var(--ink-soft); }
+.find-replace-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--border); padding-top: 12px; }
+@media (max-width: 400px) { .find-replace-actions { justify-content: stretch; } .find-replace-actions > * { flex: 1 1 auto; } }
+
+/* Keyboard command palette. It reuses the dialog tokens so it inherits either
+   theme, and the highlighted row uses the app's mint accent rather than a
+   browser-default highlight, matching the rail's active navigation state. */
+.palette-body { display: grid; gap: 10px; }
+.palette-groups { display: grid; gap: 8px; max-height: 320px; overflow-y: auto; padding-right: 2px; }
+.palette-group { display: grid; gap: 3px; }
+.palette-group-title { padding: 2px 4px; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-soft); }
+.palette-list { display: grid; gap: 2px; }
+.palette-option { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.palette-option:hover { background: var(--muted); }
+.palette-option.active { border-color: color-mix(in srgb, var(--mint-deep) 45%, var(--border)); background: color-mix(in srgb, var(--mint-deep) 12%, var(--card)); }
+.palette-option:focus-visible { outline: 2px solid var(--mint-deep); outline-offset: 1px; }
+.palette-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-shortcut { flex: none; font-size: 10.5px; color: var(--ink-soft); }
+.palette-empty { margin: 0; padding: 18px 4px; text-align: center; font-size: 12px; color: var(--ink-soft); }
+.palette-hint { margin: 0; font-size: 10.5px; color: var(--ink-soft); }
+
 /* The app's own install and offline status.
    It reads as a fact rather than a feature: a small pill that says whether
    the app is ready, in the same language as the rest of the panel. The
@@ -822,6 +852,24 @@ html[data-theme="dark"] .editor-spoken, html[data-theme="dark"] .editor-highligh
   /* At 200% zoom on a small phone the three-column topbar left the title
      input only ~26px wide; the brand mark is the least essential column. */
   .brand-mark { display: none; }
+}
+
+/* Cross-tab conflict recovery: both texts stay readable at phone width. */
+.conflict-dialog { max-width: min(860px, calc(100vw - 32px)); }
+.conflict-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 8px 0; }
+.conflict-columns section { min-width: 0; }
+.conflict-columns h3 { font-size: 0.875rem; font-weight: 600; margin: 0 0 6px; }
+.conflict-columns textarea {
+  width: 100%; resize: vertical; box-sizing: border-box;
+  font: inherit; line-height: 1.45; padding: 10px;
+  background: var(--muted, transparent); color: var(--foreground);
+  border: 1px solid var(--border); border-radius: 8px;
+}
+.conflict-picker { padding: 6px 0 2px; }
+.conflict-picker .conflict-count { font-size: 0.8125rem; font-weight: 600; margin: 0 0 8px; }
+.conflict-picker-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 640px) {
+  .conflict-columns { grid-template-columns: minmax(0, 1fr); }
 }
 
 

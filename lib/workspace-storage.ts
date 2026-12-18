@@ -125,6 +125,7 @@ export function isWritingGoals(value: unknown): value is WritingGoals {
     && isOneOf(value.tone, ["neutral", "confident", "friendly", "professional", "formal", "casual"])
     && (value.documentType === undefined || isOneOf(value.documentType, ["essay", "report", "email", "article", "personal-statement", "technical-explanation", "notes", "general"]))
     && (value.targetLength === undefined || (typeof value.targetLength === "number" && Number.isFinite(value.targetLength) && value.targetLength > 0))
+    && (value.readingLevel === undefined || isOneOf(value.readingLevel, ["accessible", "default", "technical"]))
     && (value.requiredTerminology === undefined || isStringArray(value.requiredTerminology))
     && (value.forbiddenTerminology === undefined || isStringArray(value.forbiddenTerminology))
     && (value.preferredReplacements === undefined || isStringMap(value.preferredReplacements));
@@ -234,6 +235,10 @@ function sanitiseGoals(value: unknown, fallback: WritingGoals): WritingGoals {
     ? Math.min(200_000, Math.round(value.targetLength))
     : fallback.targetLength;
   if (targetLength !== undefined) goals.targetLength = targetLength;
+
+  // A writer's reading-level choice is a preference, not untrusted content:
+  // keep it only when it is one of the three supported bands.
+  if (isOneOf(value.readingLevel, ["accessible", "default", "technical"])) goals.readingLevel = value.readingLevel;
 
   // Analysis builds a regex per term on every keystroke: bound and dedupe the
   // lists rather than adopting a hostile 50,000-term array verbatim.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MemoryDocumentBackend, LocalStorageDocumentBackend } from "../lib/documents.ts";
+import { MemoryDocumentBackend, LocalStorageDocumentBackend, sanitiseStoredDocument } from "../lib/documents.ts";
 import { DocumentLifecycle } from "../lib/document-lifecycle.ts";
 import { clearAllLocalData, DOCUMENTS_LOCAL_STORAGE_KEY } from "../lib/clear-local-data.ts";
 
@@ -202,6 +202,28 @@ test("version restore returns an earlier draft and checkpoints the current one f
   // The pre-restore state is checkpointed, so restoring is itself reversible.
   assert.ok(active.snapshots.some((snapshot) => snapshot.text === "rewritten beyond recognition"));
   assert.equal(lifecycle.restoreSnapshot(lifecycle.activeId, "missing"), false);
+});
+
+test("restoring a checkpoint from a legacy document picks the exact version chosen", async () => {
+  // Older exports and hand-edited backups can hold checkpoints with no id. The
+  // store repairs them on load, but each repaired id must still resolve to the
+  // exact version the writer selects in the history view.
+  const legacy = sanitiseStoredDocument({
+    id: "doc-legacy", title: "Legacy", draft: "current body", createdAt: 1_000, updatedAt: 1_000,
+    snapshots: [
+      { text: "first draft", createdAt: 1_001, reason: "manual" },
+      { text: "second draft", createdAt: 1_002, reason: "manual" },
+    ],
+  });
+  const backend = new MemoryDocumentBackend();
+  await backend.put(legacy);
+  const lifecycle = new DocumentLifecycle(backend, seed);
+  await lifecycle.load();
+
+  const chosen = lifecycle.getDocument(legacy.id).snapshots[1];
+  assert.equal(chosen.text, "second draft");
+  assert.equal(lifecycle.restoreSnapshot(legacy.id, chosen.id), true);
+  assert.equal(lifecycle.getDocument(legacy.id).draft, "second draft");
 });
 
 test("duplicating a snapshot into a new document opens it and keeps the original intact", async () => {

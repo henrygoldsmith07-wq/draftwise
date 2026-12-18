@@ -107,6 +107,18 @@ test("malformed entries are dropped while valid ones import", () => {
   assert.equal(result.merged.learned.find((entry) => entry.id === "l1").label, "Filler");
 });
 
+test("terminology named after an inherited Object property survives import", () => {
+  const file = JSON.stringify(exportProfile(profiled({
+    preferredTerminology: { toString: "stringify", constructor: "build", normal: "plain" },
+  })));
+  const result = importProfile(profiled({ preferredTerminology: {} }), file);
+  assert.equal(result.ok, true);
+  assert.match(result.message, /3 terminology rules/);
+  assert.equal(result.merged.preferredTerminology.toString, "stringify");
+  assert.equal(result.merged.preferredTerminology.constructor, "build");
+  assert.equal(result.merged.preferredTerminology.normal, "plain");
+});
+
 test("existing terminology is never overwritten by an import", () => {
   const file = JSON.stringify(exportProfile(profiled({ preferredTerminology: { utilise: "employ" } })));
   const current = profiled({ preferredTerminology: { utilise: "use" } });

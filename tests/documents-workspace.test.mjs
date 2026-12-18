@@ -143,6 +143,65 @@ test("snapshot history stays bounded regardless of how often it is saved", () =>
   assert.equal(document.snapshots.length, MAX_SNAPSHOTS_PER_DOCUMENT);
 });
 
+test("sanitise gives every id-less checkpoint its own id, even in one millisecond", () => {
+  const realNow = Date.now;
+  const realRandom = Math.random;
+  Date.now = () => 1_000;
+  Math.random = () => 0.5;
+  try {
+    const repaired = sanitiseStoredDocument({
+      id: "doc-legacy", title: "Legacy", draft: "body", createdAt: 1_000,
+      snapshots: [
+        { text: "one", createdAt: 1_001 },
+        { text: "two", createdAt: 1_002 },
+        { text: "three", createdAt: 1_003 },
+      ],
+    });
+    const ids = repaired.snapshots.map((item) => item.id);
+    assert.equal(ids.length, 3);
+    assert.equal(new Set(ids).size, 3);
+    // History lookup is by id: each id must resolve to exactly one checkpoint.
+    assert.deepEqual(ids.map((id) => repaired.snapshots.filter((item) => item.id === id).length), [1, 1, 1]);
+  } finally {
+    Date.now = realNow;
+    Math.random = realRandom;
+  }
+});
+
+test("sanitise repairs duplicate supplied checkpoint ids without losing a version", () => {
+  const repaired = sanitiseStoredDocument({
+    id: "doc-dupe", title: "Dupes", draft: "body", createdAt: 1_000,
+    snapshots: [
+      { id: "same", text: "first", createdAt: 1_001 },
+      { id: "same", text: "second", createdAt: 1_002 },
+      { id: "keep", text: "third", createdAt: 1_003 },
+    ],
+  });
+  assert.deepEqual(repaired.snapshots.map((item) => item.text), ["first", "second", "third"]);
+  assert.equal(new Set(repaired.snapshots.map((item) => item.id)).size, 3);
+  assert.equal(repaired.snapshots[2].id, "keep");
+});
+
+test("recordSnapshot never reuses an id already present in the document", () => {
+  const realRandom = Math.random;
+  Math.random = () => 0.5;
+  try {
+    const now = 5_000;
+    const predicted = `snap-${now.toString(36)}-${(0.5).toString(36).slice(2, 6)}`;
+    const document = {
+      ...createDocument("Doc", "old", 1_000),
+      snapshots: [{ id: predicted, text: "old", title: "Doc", createdAt: 1_000, reason: "manual" }],
+    };
+    const next = recordSnapshot({ ...document, draft: "new" }, "manual", now);
+    const ids = next.snapshots.map((item) => item.id);
+    assert.equal(new Set(ids).size, 2);
+    assert.equal(ids.includes(predicted), true);
+    assert.notEqual(ids[1], predicted);
+  } finally {
+    Math.random = realRandom;
+  }
+});
+
 test("the memory and localStorage document backends round-trip and delete documents", async () => {
   for (const backend of [new MemoryDocumentBackend(), new LocalStorageDocumentBackend(storage())]) {
     const document = createDocument("Report", "The report body.");
@@ -172,6 +231,27 @@ test("corrupted stored documents are rejected or repaired instead of crashing", 
   assert.equal(repaired.wordCount, 2);
   assert.equal(repaired.snapshots.length, 1);
   assert.equal(sanitiseStoredDocument({ id: "doc-2", title: "T", draft: "", snapshots: [{ text: "a" }] })?.snapshots.length, 1);
+});
+
+test("loaded word count is always derived from the draft, never trusted from storage", () => {
+  const stale = sanitiseStoredDocument({
+    id: "doc-stale", title: "Stale", draft: "two words here",
+    createdAt: 1_000, updatedAt: 2_000, wordCount: 999_999, snapshots: [],
+  });
+  assert.equal(stale.wordCount, 3);
+  assert.equal(summarise(stale).wordCount, 3);
+
+  // A blank draft must report zero so the dashboard's first-run check works.
+  const blank = sanitiseStoredDocument({
+    id: "doc-blank", title: "Blank", draft: "", createdAt: 1_000, wordCount: 5, snapshots: [],
+  });
+  assert.equal(blank.wordCount, 0);
+
+  // A correct stored value is unchanged.
+  const correct = sanitiseStoredDocument({
+    id: "doc-ok", title: "Ok", draft: "four words in here", createdAt: 1_000, wordCount: 4, snapshots: [],
+  });
+  assert.equal(correct.wordCount, 4);
 });
 
 test("import accepts text and markdown but rejects oversized or binary content", () => {

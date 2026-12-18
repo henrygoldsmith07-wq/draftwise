@@ -55,6 +55,18 @@ test("parse drops overlong sides and caps the map", () => {
   assert.equal(Object.keys(parsePreferredReplacements(input)).length, 50);
 });
 
+test("a swap named __proto__ is kept as an ordinary key, not lost to the prototype setter", () => {
+  const expected = JSON.parse('{"__proto__":"prototype"}');
+
+  const parsed = parsePreferredReplacements("__proto__ -> prototype");
+  assert.deepEqual(parsed, expected);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed, "__proto__"), true);
+
+  const cleaned = cleanPreferredReplacements(expected);
+  assert.deepEqual(cleaned, expected);
+  assert.equal(Object.prototype.hasOwnProperty.call(cleaned, "__proto__"), true);
+});
+
 test("format round-trips through parse", () => {
   const swaps = { login: "sign in", utilise: "use" };
   assert.deepEqual(parsePreferredReplacements(formatPreferredReplacements(swaps)), swaps);

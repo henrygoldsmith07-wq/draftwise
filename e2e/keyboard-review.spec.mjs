@@ -184,8 +184,66 @@ test("the shortcuts dialog documents every review binding it implements", async 
     /Next suggestion/u,
     /Previous suggestion/u,
     /Accept suggestion/u,
+    /Accept all visible suggestions/u,
     /Dismiss suggestion/u,
   ]) {
     await expect(dialog).toContainText(label);
   }
+  // The bulk binding is the shifted one; plain Ctrl+Enter stays single accept.
+  await expect(dialog).toContainText(/Shift \+ Enter/u);
+});
+
+test("ctrl+shift+enter accepts all visible suggestions from the keyboard", async ({ page }) => {
+  await openWorkspace(page);
+  const editor = page.getByLabel("Draft editor");
+  const before = await editor.inputValue();
+  const cards = page.locator(".suggestion-card");
+  const total = await cards.count();
+  expect(total).toBeGreaterThan(1);
+
+  // Focus rests in the title field after clicking it, the same place the
+  // single-accept journey starts from; the bulk binding obeys the same guard.
+  await page.locator(".document-name input").click();
+  await page.keyboard.press("Control+Shift+Enter");
+
+  await expect(editor).not.toHaveValue(before);
+  // The bulk rewrite is announced, not silent, and the review cursor clears.
+  await expect(page.locator("[role=\"status\"][aria-atomic=\"true\"]")).toContainText(/Bulk accept applied/u);
+  await expect(page.locator(".suggestion-card.is-active")).toHaveCount(0);
+});
+
+test("ctrl+enter outside the editor never bulk-rewrites the draft", async ({ page }) => {
+  await openWorkspace(page);
+  const editor = page.getByLabel("Draft editor");
+  const draftBefore = await editor.inputValue();
+
+  // The reproduced defect: on the Documents dashboard, Ctrl+Enter in the
+  // search box used to bulk-rewrite the active draft behind the writer.
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
+  const search = page.getByLabel("Search documents");
+  await search.click();
+  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("Control+Shift+Enter");
+
+  // Back in the editor, the draft is byte-identical: nothing was applied.
+  await page.getByRole("button", { name: "Write", exact: true }).click();
+  await expect(editor).toHaveValue(draftBefore);
+});
+
+test("the bulk binding stands down inside the find dialog", async ({ page }) => {
+  await openWorkspace(page);
+  const editor = page.getByLabel("Draft editor");
+  const draftBefore = await editor.inputValue();
+
+  await page.locator(".document-name input").click();
+  await page.keyboard.press("Control+f");
+  const findDialog = page.getByRole("dialog");
+  await expect(findDialog).toBeVisible();
+  await page.getByLabel("Find in draft").click();
+  await page.keyboard.press("Control+Shift+Enter");
+  await page.keyboard.press("Control+Enter");
+
+  // The find dialog owns its keys; neither press may rewrite the draft.
+  await expect(editor).toHaveValue(draftBefore);
+  await page.keyboard.press("Escape");
 });

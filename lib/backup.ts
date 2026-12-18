@@ -1,4 +1,4 @@
-import { sanitiseStoredDocument, type StoredDocument } from "./documents.ts";
+import { createDocumentId, sanitiseStoredDocument, type StoredDocument } from "./documents.ts";
 import { isWorkspace, sanitiseWorkspace } from "./workspace-storage.ts";
 import { emptyLog, sanitiseActivityLog, type ActivityLog } from "./writing-activity.ts";
 import { DEFAULT_WORKSPACE, type DraftwiseWorkspace } from "../packages/types/src/index.ts";
@@ -150,12 +150,27 @@ export function parseBackup(text: string): ParseBackupResult {
     return { ok: false, error: "That backup's document list is unreadable." };
   }
   let skippedDocuments = 0;
+  let relabelledIds = 0;
+  // Two entries sharing an id cannot both live in the document store: a keyed
+  // backend would overwrite one, and the in-memory library would hold two rows
+  // that every id-based edit, delete and snapshot update treats as the same
+  // draft. A validated backup must never hand either restore path that state.
+  // Keep both documents' content, but give the later duplicates a fresh id.
+  const seenIds = new Set<string>();
   const documents = parsed.documents.flatMap((entry): StoredDocument[] => {
     const document = sanitiseStoredDocument(entry);
     if (!document) {
       skippedDocuments += 1;
       return [];
     }
+    if (seenIds.has(document.id)) {
+      let freshId = createDocumentId();
+      while (seenIds.has(freshId)) freshId = createDocumentId();
+      seenIds.add(freshId);
+      relabelledIds += 1;
+      return [{ ...document, id: freshId }];
+    }
+    seenIds.add(document.id);
     return [document];
   });
   if (documents.length === 0) {
@@ -174,6 +189,9 @@ export function parseBackup(text: string): ParseBackupResult {
   const warnings: string[] = [];
   if (skippedDocuments > 0) {
     warnings.push(`${skippedDocuments} unreadable ${skippedDocuments === 1 ? "entry was" : "entries were"} skipped.`);
+  }
+  if (relabelledIds > 0) {
+    warnings.push(`${relabelledIds} ${relabelledIds === 1 ? "entry shared" : "entries shared"} an id with an earlier document and ${relabelledIds === 1 ? "was" : "were"} restored under a fresh id.`);
   }
   let activity = emptyLog();
   let activityDropped = false;

@@ -83,3 +83,31 @@ test("version restore inline confirmation focuses Cancel and closes on Escape", 
   assert.match(history, /const previewTrapOpen = preview !== null && confirmRestoreId === null;/u);
   assert.match(history, /useDialogFocusTrap<HTMLDivElement>\(previewTrapOpen, closePreview\)/u);
 });
+
+test("dashboard delete confirmation keeps keyboard focus safe", async () => {
+  const dashboard = await readFile(
+    new URL("../components/draftwise/DocumentDashboard.tsx", import.meta.url), "utf8");
+
+  // The inline confirmation replaces its trigger. Without an explicit focus
+  // path, the focused Delete button disappears and keyboard users land on the
+  // document body; the destructive action must never be the initial target.
+  assert.match(dashboard, /function DeleteConfirmActions/u);
+  assert.match(dashboard, /cancelRef\.current\?\.focus\(\{ preventScroll: true \}\)/u);
+  assert.match(dashboard, /onKeyDownCapture=\{\(event\) =>/u);
+  assert.match(dashboard, /event\.key !== "Escape"/u);
+  assert.match(dashboard, /event\.stopPropagation\(\);/u);
+  assert.doesNotMatch(dashboard, /document\.addEventListener\("keydown", onKeyDown/u,
+    "the inline confirmation must not steal Escape from other dialogs");
+  assert.match(dashboard, /role="group"/u);
+  assert.match(dashboard, /aria-label=\{`Confirm deletion of \$\{title\}`\}/u);
+  assert.match(dashboard, /aria-describedby=\{descriptionId\}/u);
+  assert.match(dashboard, /id=\{descriptionId\}/u);
+  assert.match(dashboard, /ref=\{cancelRef\}/u);
+
+  // Cancel and Escape return to the re-rendered trigger. After confirmation
+  // the trigger is gone, so focus moves to a remaining draft or New document.
+  assert.match(dashboard, /id=\{`delete-trigger-\$\{document\.id\}`\}/u);
+  assert.match(dashboard, /document\.getElementById\(`delete-trigger-\$\{id\}`\)\?\.focus\(\{ preventScroll: true \}\)/u);
+  assert.match(dashboard, /const nextDocument = document\.querySelector/u);
+  assert.match(dashboard, /newDocumentRef\.current/u);
+});

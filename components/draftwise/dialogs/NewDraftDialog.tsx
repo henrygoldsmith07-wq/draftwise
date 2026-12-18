@@ -47,7 +47,7 @@ export function NewDraftDialog({ open, onOpenChange, onConfirm, theme }: NewDraf
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
             <Button type="submit">Create document</Button>
           </DialogFooter>
         </form>

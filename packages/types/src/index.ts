@@ -223,6 +223,9 @@ export interface AnalysisResult {
 
 export type DocumentType = "essay" | "report" | "email" | "article" | "personal-statement" | "technical-explanation" | "notes" | "general";
 
+/** Target reading band, adapted from the accessible/default/technical choice editors offer. */
+export type ReadingLevel = "accessible" | "default" | "technical";
+
 export interface WritingGoals {
   audience: "general" | "academic" | "professional" | "technical" | "casual";
   intent: "inform" | "explain" | "persuade" | "describe" | "story";
@@ -231,6 +234,8 @@ export interface WritingGoals {
   documentType?: DocumentType;
   /** Approximate target length in words; drafts far off it get a gentle note, not a score. */
   targetLength?: number;
+  /** Reading band the draft is aimed at; guidance only, never a correctness judgement. */
+  readingLevel?: ReadingLevel;
   /** Terms that must appear somewhere in the draft. */
   requiredTerminology?: string[];
   /** Terms the writer never wants to see. */

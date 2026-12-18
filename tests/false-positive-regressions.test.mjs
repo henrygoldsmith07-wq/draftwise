@@ -29,6 +29,17 @@ test("passive voice does not report stative adjectives ending in -ed", () => {
   assert.ok(real.length > 0, "a genuine passive construction must still be reported");
 });
 
+test("stative adjectives do not inflate the passive percentage or lower clarity", () => {
+  // The issue list was fixed, but the percentage that feeds the clarity score
+  // tested the raw pattern and still counted "He was tired." as fully passive.
+  const clean = analyzeLocally("He was tired.", style);
+  assert.equal(clean.stats.passiveVoice, 0);
+  assert.equal(clean.stats.passiveVoicePercentage, 0);
+  const genuine = analyzeLocally("The report was written.", style);
+  assert.ok(genuine.stats.passiveVoicePercentage > 0, "a real passive still counts");
+  assert.ok(clean.scores.clarity > genuine.scores.clarity, "clean prose must not be penalised");
+});
+
 test("held/kept-constant result states are not reported as passive", () => {
   // "The variables were held constant" is standard scientific register: the
   // focus on the result is deliberate and no actor is missing. But the

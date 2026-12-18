@@ -36,6 +36,45 @@ export function stepReviewIndex(current: number | null, total: number, action: "
 }
 
 /**
+ * Whether focus sits in a context that owns the key itself, so a global
+ * review binding must stand down. Shared by reviewActionForKey and
+ * acceptAllKeyAllowed so both bindings obey exactly the same target guard.
+ *
+ * The DOM checks go through duck-typed lookups rather than `instanceof`. An
+ * earlier version used `instanceof HTMLTextAreaElement`, which throws
+ * "HTMLTextAreaElement is not defined" the moment this runs outside a browser —
+ * it crashed the first test that imported it and would break any server-side
+ * render of the same handler.
+ */
+type KeyTarget = {
+  tagName?: string;
+  isContentEditable?: boolean;
+  getAttribute?: (name: string) => string | null;
+  closest?: (selector: string) => unknown;
+} | null | undefined;
+
+function targetOwnsKey(target: KeyTarget): boolean {
+  if (!target) return false;
+
+  // Focus in the draft itself. These keys must reach the document untouched:
+  // Ctrl+Backspace deletes a word, Ctrl+Arrow moves by word. Claiming them
+  // while the caret is in the textarea would corrupt the writer's work.
+  if (typeof target.getAttribute === "function" && target.getAttribute("data-review-guard") !== null) return true;
+
+  const tag = typeof target.tagName === "string" ? target.tagName.toUpperCase() : "";
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (target.isContentEditable === true) return true;
+  if (typeof target.getAttribute === "function" && target.getAttribute("role") === "textbox") return true;
+  // A dialog or menu is open: its own keyboard model owns these keys.
+  if (typeof target.closest === "function") {
+    const overlay = target.closest("[role=\"dialog\"], [role=\"menu\"], [role=\"listbox\"]");
+    if (overlay) return true;
+  }
+
+  return false;
+}
+
+/**
  * Whether a keystroke should drive review rather than reach the document.
  *
  * The guard matters more than the mapping. Two hard rules, both learned from
@@ -48,12 +87,6 @@ export function stepReviewIndex(current: number | null, total: number, action: "
  *    modifier instead.
  * 2. Nothing fires while focus is in a text-entry context, so review keys can
  *    never corrupt the draft. Arrow keys still move the caret normally.
- *
- * The DOM checks go through duck-typed lookups rather than `instanceof`. An
- * earlier version used `instanceof HTMLTextAreaElement`, which throws
- * "HTMLTextAreaElement is not defined" the moment this runs outside a browser —
- * it crashed the first test that imported it and would break any server-side
- * render of the same handler.
  *
  * Returns null when the event should be left alone.
  */
@@ -69,28 +102,7 @@ export function reviewActionForKey(event: {
   // Without a modifier these keys belong to the document and the browser.
   if (!modifier || event.altKey) return null;
 
-  const target = event.target as {
-    tagName?: string;
-    isContentEditable?: boolean;
-    getAttribute?: (name: string) => string | null;
-    closest?: (selector: string) => unknown;
-  } | null | undefined;
-  if (!target) return keyToReviewAction(event);
-
-  // Focus in the draft itself. These keys must reach the document untouched:
-  // Ctrl+Backspace deletes a word, Ctrl+Arrow moves by word. Claiming them
-  // while the caret is in the textarea would corrupt the writer's work.
-  if (typeof target.getAttribute === "function" && target.getAttribute("data-review-guard") !== null) return null;
-
-  const tag = typeof target.tagName === "string" ? target.tagName.toUpperCase() : "";
-  if (tag === "TEXTAREA" || tag === "SELECT") return null;
-  if (target.isContentEditable === true) return null;
-  if (typeof target.getAttribute === "function" && target.getAttribute("role") === "textbox") return null;
-  // A dialog or menu is open: its own keyboard model owns these keys.
-  if (typeof target.closest === "function") {
-    const overlay = target.closest("[role=\"dialog\"], [role=\"menu\"], [role=\"listbox\"]");
-    if (overlay) return null;
-  }
+  if (targetOwnsKey(event.target as KeyTarget)) return null;
 
   return keyToReviewAction(event);
 }
@@ -110,6 +122,109 @@ function keyToReviewAction(event: { key: string; shiftKey?: boolean }): ReviewAc
     default:
       return null;
   }
+}
+
+/**
+ * The app state a bulk accept depends on. Bulk accept belongs to the editor
+ * review loop, so it is refused anywhere else.
+ */
+export interface AcceptAllKeyContext {
+  inWriteView: boolean;
+  rewritePreviewOpen: boolean;
+  conflictOpen: boolean;
+}
+
+/**
+ * Whether a keystroke may bulk-accept every visible suggestion.
+ *
+ * Accept-all rewrites the whole draft, so it owns a distinct binding,
+ * Ctrl/Cmd+Shift+Enter, and obeys the same target guard as the review keys
+ * (targetOwnsKey), plus three context guards. The old inline branch in the
+ * page handler had none of the context guards and shared plain Ctrl+Enter
+ * with the single-suggestion accept, which claimed it first: the result was
+ * that Ctrl+Enter bulk-rewrote the active draft from the Documents search
+ * box, from other views, and from inside the find and conflict dialogs,
+ * while the accept-all the shortcuts dialog advertised never fired in the
+ * editor where it was promised. A distinct shifted binding cannot collide
+ * with the single accept, and the guards confine the bulk rewrite to the
+ * review loop that asked for it.
+ */
+export function acceptAllKeyAllowed(
+  event: {
+    key: string;
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+    altKey?: boolean;
+    shiftKey?: boolean;
+    target?: unknown;
+  },
+  context: AcceptAllKeyContext,
+): boolean {
+  if (!context.inWriteView || context.rewritePreviewOpen || context.conflictOpen) return false;
+  const modifier = Boolean(event.ctrlKey || event.metaKey);
+  if (!modifier || event.altKey) return false;
+  // Shift is what separates this binding from the single-suggestion accept.
+  if (event.key !== "Enter" || event.shiftKey !== true) return false;
+  return !targetOwnsKey(event.target as KeyTarget);
+}
+
+export interface ShortcutsKeyContext {
+  /** A modal dialog owns the keyboard while it is open. */
+  dialogOpen: boolean;
+  /** A rewrite preview keeps its own editing and dismissal keys. */
+  rewritePreviewOpen: boolean;
+}
+
+/**
+ * Whether the single-key help shortcut may open.
+ * Ordinary page controls keep the shortcut, while text entry, editable
+ * content, overlays and rewrite previews keep the key for their own task.
+ */
+export function shortcutsKeyAllowed(
+  event: {
+    key: string;
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+    target?: unknown;
+  },
+  context: ShortcutsKeyContext,
+): boolean {
+  if (context.dialogOpen || context.rewritePreviewOpen) return false;
+  if (event.key !== "?" || event.ctrlKey || event.metaKey) return false;
+
+  const target = event.target as KeyTarget;
+  if (!target) return true;
+  const tag = typeof target.tagName === "string" ? target.tagName.toUpperCase() : "";
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return false;
+  if (target.isContentEditable === true) return false;
+  if (typeof target.getAttribute === "function" && target.getAttribute("role") === "textbox") return false;
+  if (typeof target.closest === "function") {
+    const overlay = target.closest("[role=\"dialog\"], [role=\"alertdialog\"], [role=\"menu\"], [role=\"listbox\"]");
+    if (overlay) return false;
+  }
+  return true;
+}
+
+export interface SaveKeyContext {
+  /** A modal dialog owns the keyboard while it is open. */
+  dialogOpen: boolean;
+}
+
+/**
+ * Whether Ctrl/Cmd+S may checkpoint and flush the active draft.
+ * The page still prevents the browser's default Save Page action when this
+ * returns false, but a modal must not cause a hidden document write.
+ */
+export function saveKeyAllowed(
+  event: {
+    key: string;
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+  },
+  context: SaveKeyContext,
+): boolean {
+  if (context.dialogOpen) return false;
+  return Boolean(event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s";
 }
 
 /** The finding a review action applies to, or null when there is nothing to do. */

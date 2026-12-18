@@ -13,6 +13,22 @@ import { ProviderSettingsDialog } from "@/components/draftwise/ProviderSettingsD
 import { KeyboardShortcutsOverlay } from "@/components/draftwise/dialogs/KeyboardShortcutsOverlay";
 import { NewDraftDialog as NewDraftDialogComponent } from "@/components/draftwise/dialogs/NewDraftDialog";
 import { ClearDataDialog as ClearDataDialogComponent } from "@/components/draftwise/dialogs/ClearDataDialog";
+import { ConflictRecoveryDialog } from "@/components/draftwise/dialogs/ConflictRecoveryDialog";
+import { FindReplaceDialog } from "@/components/draftwise/dialogs/FindReplaceDialog";
+import { CommandPalette } from "@/components/draftwise/dialogs/CommandPalette";
+import type { ConflictRecord } from "@/lib/conflict-recovery";
+import { paletteKeyAllowed, type PaletteCommand } from "@/lib/command-palette";
+import {
+  clampMatchIndex,
+  findMatches,
+  findStatus,
+  matchIndexFromCaret,
+  replaceAll as replaceAllMatches,
+  replaceOne,
+  stepMatchIndex,
+  type FindOptions,
+  type TextMatch,
+} from "@/lib/find-replace";
 import { LiveRegionAnnouncer } from "@/components/draftwise/utilities/LiveRegionAnnouncer";
 import { SkipLink } from "@/components/draftwise/utilities/SkipLink";
 import { SplashScreen } from "@/components/draftwise/loading/SplashScreen";
@@ -24,7 +40,7 @@ import { TopBar } from "@/components/draftwise/topbar/TopBar";
 import { applyIssueReplacements, getIssueDismissalKey, getOpenIssues } from "@/lib/issue-actions";
 import { canApplyRewritePreview } from "@/lib/rewrite-retry";
 import { buildSuggestionState, filterByCategory, filterByTier, filterableCategories, ruleFamily, sortForReview, type CategoryFilter, type TierFilter } from "@/lib/suggestions";
-import { issueForReviewAction, reviewActionForKey, reviewAnnouncement as reviewAnnouncementFor, stepReviewIndex } from "@/lib/review-navigation";
+import { acceptAllKeyAllowed, issueForReviewAction, reviewActionForKey, reviewAnnouncement as reviewAnnouncementFor, saveKeyAllowed, shortcutsKeyAllowed, stepReviewIndex } from "@/lib/review-navigation";
 import { clearAllLocalData } from "@/lib/clear-local-data";
 import { recordAcceptance, recordDismissal, recordRuleControl } from "@/lib/writing-profile";
 import { rewriteActionsFor, significantRewriteInstruction } from "@/lib/rewrite-actions";
@@ -239,6 +255,53 @@ export default function Home() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [newDraftOpen, setNewDraftOpen] = useState(false);
   const [clearDataOpen, setClearDataOpen] = useState(false);
+  // In-draft find and replace. The query is a literal string, never code, and
+  // the match list is derived from the same draft the editor renders so a
+  // rewrite, restore or cross-tab adoption is reflected on the next render.
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findReplacement, setFindReplacement] = useState("");
+  const [findOptions, setFindOptions] = useState<FindOptions>({ matchCase: false, wholeWord: false });
+  const [findIndex, setFindIndex] = useState(0);
+  // Keyboard command palette. It is mounted only while open, so its query and
+  // highlighted row start fresh every time; the page still remembers where the
+  // writer came from so closing returns focus there.
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const paletteReturnFocus = useRef<HTMLElement | null>(null);
+  const openPalette = useCallback(() => {
+    paletteReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setPaletteOpen(true);
+  }, []);
+  const changePaletteOpen = useCallback((open: boolean) => {
+    setPaletteOpen(open);
+    if (!open) {
+      window.setTimeout(() => {
+        const target = paletteReturnFocus.current;
+        if (target && document.contains(target)) target.focus();
+        else document.getElementById("main-content")?.focus({ preventScroll: true });
+        paletteReturnFocus.current = null;
+      }, 0);
+    }
+  }, []);
+  const findMatchesList = useMemo(
+    () => (findOpen ? findMatches(draftText, findQuery, findOptions) : []),
+    [draftText, findQuery, findOptions, findOpen],
+  );
+  // The stored index can go stale: a step with no matches parks it at -1, and
+  // a cross-tab adoption or a restore can shrink the list under the open
+  // dialog. Derive the usable index so the status never reads "0 of 3" or
+  // "7 of 3" and Replace always acts on the match actually shown.
+  const activeFindIndex = clampMatchIndex(findIndex, findMatchesList.length);
+  // Unresolved cross-tab conflicts open as soon as they are known, including
+  // on a fresh load. Dismissal is keyed by document and detection time, so a
+  // dismissed conflict stays dismissed until a newer one is detected, while a
+  // conflict in another draft still opens its own recovery dialog.
+  const [dismissedConflictKeys, setDismissedConflictKeys] = useState<string[]>([]);
+  const conflictKey = (record: ConflictRecord) => `${record.documentId}:${record.detectedAt}`;
+  const visibleConflicts = documents.pendingConflicts.filter(
+    (record) => !dismissedConflictKeys.includes(conflictKey(record)),
+  );
+  const conflictOpen = visibleConflicts.length > 0;
   const [suggestionsOpen, setSuggestionsOpen] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
   const [customInstruction, setCustomInstruction] = useState("");
@@ -532,6 +595,12 @@ export default function Home() {
         for (const issue of visibleIssues) style = recordAcceptance(style, issue);
         return { ...current, style };
       });
+      // A bulk rewrite must not happen silently: the live region tells a
+      // screen-reader user the draft moved, and the empty case says why the
+      // keypress changed nothing, so it never reads as a broken key.
+      setReviewAnnouncement("Bulk accept applied to this draft.");
+    } else {
+      setReviewAnnouncement("Nothing to accept: no visible suggestion has an automatic change.");
     }
     setActiveIssueId(null);
   }, [documents, updateDraft, updateWorkspace, visibleIssues, draftText]);
@@ -857,6 +926,88 @@ export default function Home() {
     }, 0);
   }, [setSelection]);
 
+  // In-draft find and replace. Opening seeds the query from a short single-line
+  // selection, like other editors do, and starts at the first match after the
+  // caret. The match list is derived from the draft on screen, so an accepted
+  // rewrite or a restored version is searched exactly as the writer sees it.
+  const openFind = useCallback(() => {
+    const seeded = selectedText && selectedText.length <= 120 && !/[\r\n]/u.test(selectedText)
+      ? selectedText
+      : findQuery;
+    const matches = findMatches(draftText, seeded, findOptions);
+    setFindQuery(seeded);
+    setFindIndex(matches.length ? matchIndexFromCaret(matches, selection.start) : 0);
+    setFindOpen(true);
+  }, [draftText, findOptions, findQuery, selectedText, selection.start]);
+
+  const changeFindOpen = useCallback((open: boolean) => {
+    setFindOpen(open);
+    // Closing hands the writer back to the draft, not to whatever control
+    // happened to be focused before the dialog opened.
+    if (!open) window.setTimeout(() => textareaRef.current?.focus(), 0);
+  }, []);
+
+  const showFindMatch = useCallback((list: TextMatch[], index: number) => {
+    const match = list[index];
+    const editor = textareaRef.current;
+    if (!match || !editor) return;
+    editor.setSelectionRange(match.start, match.end);
+    // Scroll the textarea without focusing it: focus must stay in the dialog
+    // so the writer can keep pressing Enter to step through matches.
+    const line = editor.value.slice(0, match.start).split("\n").length - 1;
+    const wanted = Math.max(0, line * 24 - editor.clientHeight / 2);
+    if (Math.abs(editor.scrollTop - wanted) > 24) editor.scrollTop = wanted;
+    scrollEditor();
+    window.setTimeout(() => updateFromElement(editor), 0);
+  }, [scrollEditor, updateFromElement]);
+
+  // One place selects the current match, so query edits, option toggles, a
+  // step, and a replace all keep the same visible selection.
+  useEffect(() => {
+    if (findOpen) showFindMatch(findMatchesList, activeFindIndex);
+  }, [findOpen, findMatchesList, activeFindIndex, showFindMatch]);
+
+  const changeFindQuery = useCallback((value: string) => {
+    const matches = findMatches(draftText, value, findOptions);
+    setFindQuery(value);
+    setFindIndex(matches.length ? matchIndexFromCaret(matches, selection.start) : 0);
+  }, [draftText, findOptions, selection.start]);
+
+  const changeFindOption = useCallback((option: "matchCase" | "wholeWord", value: boolean) => {
+    const next = { ...findOptions, [option]: value };
+    const matches = findMatches(draftText, findQuery, next);
+    setFindOptions(next);
+    setFindIndex(clampMatchIndex(findIndex, matches.length));
+  }, [draftText, findIndex, findOptions, findQuery]);
+
+  const stepFind = useCallback((direction: "next" | "previous") => {
+    setFindIndex((current) => stepMatchIndex(current, findMatchesList.length, direction));
+  }, [findMatchesList.length]);
+
+  const replaceCurrentMatch = useCallback(() => {
+    const match = findMatchesList[activeFindIndex];
+    if (!match) return;
+    const nextText = replaceOne(draftText, match, findReplacement);
+    updateDraft(nextText);
+    // Skip past the text just written: replacing "cat" with "cat" must not
+    // leave the same match selected forever.
+    const after = match.start + findReplacement.length;
+    const remaining = findMatches(nextText, findQuery, findOptions);
+    const following = remaining.findIndex((entry) => entry.start >= after);
+    setFindIndex(following === -1 ? 0 : following);
+    setReviewAnnouncement(`Replaced match ${activeFindIndex + 1} of ${findMatchesList.length}.`);
+  }, [draftText, activeFindIndex, findMatchesList, findOptions, findQuery, findReplacement, updateDraft]);
+
+  const replaceEveryMatch = useCallback(() => {
+    if (!findMatchesList.length) return;
+    const count = findMatchesList.length;
+    const nextText = replaceAllMatches(draftText, findMatchesList, findReplacement);
+    updateDraft(nextText);
+    const remaining = findMatches(nextText, findQuery, findOptions);
+    setFindIndex(remaining.length ? Math.min(findIndex, remaining.length - 1) : 0);
+    setReviewAnnouncement(`Replaced ${count} match${count === 1 ? "" : "es"}.`);
+  }, [draftText, findIndex, findMatchesList, findOptions, findQuery, findReplacement, updateDraft]);
+
   const readBackupActivityRaw = useCallback(() => {
     try {
       return window.localStorage.getItem(ACTIVITY_STORAGE_KEY);
@@ -941,17 +1092,20 @@ export default function Home() {
   useEffect(() => {
     const handleShortcuts = (event: KeyboardEvent) => {
       const modifier = event.metaKey || event.ctrlKey;
+      const dialogOpen = settingsOpen || shortcutsOpen || newDraftOpen || clearDataOpen || paletteOpen || findOpen || conflictOpen;
       if (modifier && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        // A deliberate save is a checkpoint the writer can return to later.
-        documents.saveSnapshot("manual");
-        saveAll();
+        if (saveKeyAllowed(event, { dialogOpen })) {
+          // A deliberate save is a checkpoint the writer can return to later.
+          documents.saveSnapshot("manual");
+          saveAll();
+        }
         return;
       }
       // Undo/redo inside the editor is Draftwise's per-document history. The
       // browser's native textarea undo must be suppressed: it mutates a
       // controlled value outside React state and would corrupt the document.
-      const inEditor = event.target instanceof HTMLTextAreaElement;
+      const inEditor = event.target === textareaRef.current;
       if (inEditor && modifier && !event.shiftKey && event.key.toLowerCase() === "z") {
         event.preventDefault();
         undo();
@@ -962,7 +1116,25 @@ export default function Home() {
         redo();
         return;
       }
-      if (settingsOpen || shortcutsOpen || newDraftOpen || clearDataOpen) return;
+      // Ctrl/Cmd+K is the single keyboard entry point for every action. It is
+      // handled before the general dialog guard so an open palette can close,
+      // while paletteKeyAllowed keeps it from opening over another dialog.
+      if (modifier && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (paletteKeyAllowed(event, { paletteOpen, dialogOpen })) {
+          if (!paletteOpen) openPalette();
+          else changePaletteOpen(false);
+        }
+        return;
+      }
+      if (settingsOpen || shortcutsOpen || newDraftOpen || clearDataOpen || paletteOpen) return;
+      // Ctrl/Cmd+F belongs to Draftwise's in-draft find, not the browser's
+      // page search. The dialog keeps focus while stepping through matches.
+      if (modifier && event.key.toLowerCase() === "f" && view === "write" && !conflictOpen) {
+        event.preventDefault();
+        if (!findOpen) openFind();
+        return;
+      }
       // Keyboard-driven review. The shortcuts dialog promises the writer can
       // keep their hands on the draft; without these bindings the only way to
       // move between findings, or to accept and ignore one, was the mouse.
@@ -1008,23 +1180,89 @@ export default function Home() {
         }
         return;
       }
-      // Accept-all rewrites the whole document, so it must never fire while the
-      // caret is in the draft: Ctrl+Enter is a common way to finish a paragraph,
-      // and this branch used to rewrite the text mid-sentence.
-      const inEditableProse = event.target instanceof HTMLTextAreaElement
-        || (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.getAttribute("data-review-guard") !== null));
-      if (modifier && event.key === "Enter" && !event.shiftKey && !inEditableProse) { event.preventDefault(); acceptAll(); return; }
+      // Accept-all rewrites the whole document, so it owns a distinct binding
+      // (Ctrl/Cmd+Shift+Enter) and the same target guard as the review keys,
+      // plus context guards the old inline branch lacked. That branch had no
+      // view or dialog guard and shared plain Ctrl+Enter with the
+      // single-suggestion accept, which claimed it first: Ctrl+Enter
+      // bulk-rewrote the active draft from the Documents search box, from
+      // other views, and from inside the find and conflict dialogs, while the
+      // accept-all the shortcuts dialog advertised never fired in the editor.
+      if (acceptAllKeyAllowed(event, { inWriteView: view === "write", rewritePreviewOpen: Boolean(rewritePreview), conflictOpen })) {
+        event.preventDefault();
+        acceptAll();
+        return;
+      }
       if (event.key === "Escape" && rewritePreview) { cancelRewrite(); return; }
-      if (event.key === "?" && !modifier && !(event.target instanceof HTMLInputElement) && !(event.target instanceof HTMLTextAreaElement) && !(event.target instanceof HTMLSelectElement) && !(event.target instanceof HTMLElement && event.target.isContentEditable)) { event.preventDefault(); setShortcutsOpen(true); }
+      if (shortcutsKeyAllowed(event, { dialogOpen, rewritePreviewOpen: Boolean(rewritePreview) })) { event.preventDefault(); setShortcutsOpen(true); }
     };
     window.addEventListener("keydown", handleShortcuts);
     return () => window.removeEventListener("keydown", handleShortcuts);
-  }, [acceptAll, acceptIssue, cancelRewrite, clearDataOpen, currentActiveIssueId, dismissIssue, documents, newDraftOpen, redo, rewritePreview, saveAll, settingsOpen, shortcutsOpen, undo, view, visibleIssues]);
+  }, [acceptAll, acceptIssue, cancelRewrite, changePaletteOpen, clearDataOpen, conflictOpen, currentActiveIssueId, dismissIssue, documents, findOpen, newDraftOpen, openFind, openPalette, paletteOpen, redo, rewritePreview, saveAll, settingsOpen, shortcutsOpen, undo, view, visibleIssues]);
 
   const darkMode = workspace.theme === "dark" || (workspace.theme === "system" && systemDark);
   // Radix dialogs portal to document.body, outside .app-shell, so the theme
   // has to ride on the dialog itself for the dark palette to reach it.
   const themeName = darkMode ? "dark" : "light";
+  // The palette is a view over the actions that are actually available right
+  // now. Draft-only actions are offered only in the editor with no conflict
+  // pending, so running one never changes the document behind a recovery
+  // dialog. Document ids are prefixed so the dispatcher cannot confuse them
+  // with a fixed command id.
+  const paletteCommands = useMemo<PaletteCommand[]>(() => {
+    const inDraft = view === "write" && !conflictOpen;
+    return [
+      { id: "go-home", label: "Go to documents", group: "Navigate", keywords: ["dashboard", "library"] },
+      { id: "go-write", label: "Go to the editor", group: "Navigate", keywords: ["draft", "write"], enabled: Boolean(documents.active) },
+      { id: "go-insights", label: "Open writing insights", group: "Navigate", keywords: ["scores", "report"] },
+      { id: "go-history", label: "Open version history", group: "Navigate", keywords: ["versions", "snapshots"], enabled: Boolean(documents.active) },
+      { id: "go-extension", label: "Open extension guide", group: "Navigate", keywords: ["browser", "plugin"] },
+      { id: "find", label: "Find and replace in this draft", group: "This draft", keywords: ["search"], shortcut: "⌘F", enabled: inDraft },
+      { id: "save", label: "Save a checkpoint", group: "This draft", keywords: ["save", "snapshot"], shortcut: "⌘S", enabled: inDraft },
+      { id: "undo", label: "Undo the last edit", group: "This draft", enabled: inDraft && historySnapshot.canUndo },
+      { id: "redo", label: "Redo the last edit", group: "This draft", enabled: inDraft && historySnapshot.canRedo },
+      { id: "settings", label: "Open settings", group: "App", keywords: ["api key", "provider", "preferences"] },
+      { id: "shortcuts", label: "Show keyboard shortcuts", group: "App", keywords: ["help", "keys"], shortcut: "?" },
+      { id: "new-draft", label: "Start a new draft", group: "App", keywords: ["create", "blank"] },
+      { id: "sample", label: "Load the sample draft", group: "App", keywords: ["example"] },
+      {
+        id: "theme",
+        label: darkMode ? "Switch to light theme" : "Switch to dark theme",
+        group: "App",
+        keywords: ["dark", "light", "appearance"],
+      },
+      ...documents.summaries.map((summary) => ({
+        id: `doc:${summary.id}`,
+        label: `Open ${summary.title || "Untitled draft"}`,
+        group: "Documents",
+        keywords: ["document", "draft", "open"],
+      })),
+    ];
+  }, [conflictOpen, darkMode, documents.active, documents.summaries, historySnapshot.canRedo, historySnapshot.canUndo, view]);
+
+  const runPaletteCommand = useCallback((id: string) => {
+    if (id.startsWith("doc:")) {
+      openDocument(id.slice(4));
+      return;
+    }
+    switch (id) {
+      case "go-home": setView("home"); break;
+      case "go-write": setView("write"); break;
+      case "go-insights": openInsights(); break;
+      case "go-history": setView("history"); break;
+      case "go-extension": openExtensionGuide(); break;
+      case "find": openFind(); break;
+      case "save": documents.saveSnapshot("manual"); void saveAll(); break;
+      case "undo": undo(); break;
+      case "redo": redo(); break;
+      case "settings": openSettings(); break;
+      case "shortcuts": setShortcutsOpen(true); break;
+      case "new-draft": newDocument(); break;
+      case "sample": loadSampleDocument(); break;
+      case "theme": updateWorkspace({ theme: darkMode ? "light" : "dark" }); break;
+      default: break;
+    }
+  }, [darkMode, documents, loadSampleDocument, newDocument, openDocument, openExtensionGuide, openFind, openInsights, openSettings, redo, saveAll, undo, updateWorkspace]);
   // The theme-color metadata only knows the OS preference. Repoint it at the
   // resolved app theme so an explicit toggle also recolours the browser chrome.
   useEffect(() => {
@@ -1051,6 +1289,13 @@ export default function Home() {
               ? "Saved locally (fallback storage)"
               : "Saved locally"
             : "Unsaved changes";
+  // A newer version from another tab arrived while this tab had unsaved work.
+  // Keep the local text (never overwrite either version silently) but say so.
+  const conflictLabel = documents.crossTabConflict
+    ? documents.pendingConflicts.length > 1
+      ? `Another tab has newer text in ${documents.pendingConflicts.length} drafts — your versions are kept; save your choice`
+      : "Another tab has newer text — your version is kept; save your choice"
+    : savedLabel;
   const providerConfigured = Boolean(workspace.provider.apiKey.trim() && workspace.provider.baseUrl.trim() && workspace.provider.model.trim());
   const analysisStatusLabel = getAiReviewStatus(analysis.aiCoverage, workspace.aiEnabled, providerConfigured, analysisState.status);
 
@@ -1080,10 +1325,12 @@ export default function Home() {
         <>
         <TopBar 
           draftTitle={draftTitle}
-          savedLabel={savedLabel}
+          savedLabel={conflictLabel}
           saveError={saveError}
           onSaveTitle={(title) => documents.updateActive({ title })}
           onOpenSettings={openSettings}
+          hasConflict={documents.pendingConflicts.length > 0}
+          onResolveConflict={() => setDismissedConflictKeys([])}
           darkMode={darkMode}
           onThemeChange={(dark) => updateWorkspace({ theme: dark ? "dark" : "light" })}
         />
@@ -1125,13 +1372,13 @@ export default function Home() {
             {shouldShowDashboardSkeleton ? (
               <DocumentDashboardSkeleton />
             ) : (
-              view === "home" ? <DocumentDashboard summaries={documents.summaries} documents={documents.documents} activeId={documents.activeId} importError={importError} loading={loading} onOpen={openDocument} onNew={startNewDocument} onSample={loadSampleDocument} onDuplicate={duplicateDocument} onDelete={deleteDocument} onImport={importFromFile} onExport={exportDocument} onHistory={(id) => { documents.open(id); setView("history"); }} /> : null
+              view === "home" ? <DocumentDashboard summaries={documents.summaries} documents={documents.documents} activeId={documents.activeId} importError={importError} loading={loading} onOpen={openDocument} onNew={newDocument} onSample={loadSampleDocument} onDuplicate={duplicateDocument} onDelete={deleteDocument} onImport={importFromFile} onExport={exportDocument} onHistory={(id) => { documents.open(id); setView("history"); }} /> : null
             )}
             
             {shouldShowEditorSkeleton ? (
               <EditorSkeleton />
             ) : (
-              view === "write" ? <EditorWorkspace draft={draftText} loading={loading} goals={activeGoals} style={activeStyle} dialect={activeStyle.dialect} onDialectChange={updateDialect} analysis={analysis} openIssues={openIssues} visibleIssues={visibleIssues} suggestions={suggestions} activeIssueId={currentActiveIssueId} filter={filter} categoryFilter={categoryFilter} categoryOptions={filterableCategories(suggestions.report)} onCategoryFilterChange={setCategoryFilter} analyzing={analysisState.isAnalysing} analysisStatusLabel={analysisStatusLabel} analysisError={analysisState.error} savedLabel={savedLabel} saveError={saveError} selection={selection} selectedText={selectedText} customInstruction={customInstruction} rewritePreview={rewritePreview} suggestionsOpen={suggestionsOpen} focusMode={focusMode} canUndo={historySnapshot.canUndo} canRedo={historySnapshot.canRedo} registerTextarea={registerTextarea} registerHighlight={registerHighlight} onDraftChange={(event) => updateDraft(event.target.value)} onGoalChange={updateGoals} onFilterChange={setFilter} onSelectionChange={() => updateFromElement(textareaRef.current)} onScroll={scrollEditor} onSelectIssue={onSelectIssue} onAcceptIssue={acceptIssue} onDismissIssue={dismissIssue} onAddToDictionary={onAddToDictionary} onRuleControl={ruleControl} onApplyGroup={applyGroup} onDismissGroup={dismissGroup} reviewedCount={reviewedCount} onAcceptAll={acceptAll} onUndo={undo} onRedo={redo} onRunRewrite={runRewrite} onCustomInstructionChange={setCustomInstruction} onReplaceRewrite={applyRewrite} onCopyRewrite={copyRewrite} onRetryRewrite={retryRewrite} onCancelRewrite={cancelRewrite} onSelectRewriteAlternative={selectAlternative} onEditRewriteReplacement={editReplacement} onResetRewriteReplacement={resetReplacement} onToggleSuggestions={() => setSuggestionsOpen((value) => !value)} onToggleFocusMode={() => setFocusMode((value) => !value)} onNewDocument={newDocument} onClearDocument={clearDocument} onRestoreSample={restoreSample} onOpenShortcuts={() => setShortcutsOpen(true)} onOpenSettings={openSettings} onSelectRange={onSelectRange} /> : null
+              view === "write" ? <EditorWorkspace draft={draftText} loading={loading} goals={activeGoals} style={activeStyle} dialect={activeStyle.dialect} onDialectChange={updateDialect} analysis={analysis} openIssues={openIssues} visibleIssues={visibleIssues} suggestions={suggestions} activeIssueId={currentActiveIssueId} filter={filter} categoryFilter={categoryFilter} categoryOptions={filterableCategories(suggestions.report)} onCategoryFilterChange={setCategoryFilter} analyzing={analysisState.isAnalysing} analysisStatusLabel={analysisStatusLabel} analysisError={analysisState.error} savedLabel={conflictLabel} saveError={saveError} selection={selection} selectedText={selectedText} customInstruction={customInstruction} rewritePreview={rewritePreview} suggestionsOpen={suggestionsOpen} focusMode={focusMode} canUndo={historySnapshot.canUndo} canRedo={historySnapshot.canRedo} registerTextarea={registerTextarea} registerHighlight={registerHighlight} onDraftChange={(event) => updateDraft(event.target.value)} onGoalChange={updateGoals} onFilterChange={setFilter} onSelectionChange={() => updateFromElement(textareaRef.current)} onScroll={scrollEditor} onSelectIssue={onSelectIssue} onAcceptIssue={acceptIssue} onDismissIssue={dismissIssue} onAddToDictionary={onAddToDictionary} onRuleControl={ruleControl} onApplyGroup={applyGroup} onDismissGroup={dismissGroup} reviewedCount={reviewedCount} onAcceptAll={acceptAll} onUndo={undo} onRedo={redo} onRunRewrite={runRewrite} onCustomInstructionChange={setCustomInstruction} onReplaceRewrite={applyRewrite} onCopyRewrite={copyRewrite} onRetryRewrite={retryRewrite} onCancelRewrite={cancelRewrite} onSelectRewriteAlternative={selectAlternative} onEditRewriteReplacement={editReplacement} onResetRewriteReplacement={resetReplacement} onToggleSuggestions={() => setSuggestionsOpen((value) => !value)} onToggleFocusMode={() => setFocusMode((value) => !value)} onNewDocument={newDocument} onClearDocument={clearDocument} onRestoreSample={restoreSample} onOpenShortcuts={() => setShortcutsOpen(true)} onOpenSettings={openSettings} onSelectRange={onSelectRange} /> : null
             )}
             
             {/* openSettings (HEAD) is kept everywhere so the dialog-mount gate
@@ -1154,6 +1401,22 @@ export default function Home() {
       {shortcutsOpen ? <KeyboardShortcutsOverlay open={shortcutsOpen} onOpenChange={setShortcutsOpen} theme={themeName} /> : null}
       {newDraftOpen ? <NewDraftDialogComponent open={newDraftOpen} onOpenChange={setNewDraftOpen} onConfirm={startNewDocument} theme={themeName} /> : null}
       {clearDataOpen ? <ClearDataDialogComponent open={clearDataOpen} onOpenChange={setClearDataOpen} onConfirm={clearLocalData} theme={themeName} /> : null}
+      {findOpen ? <FindReplaceDialog open={findOpen} onOpenChange={changeFindOpen} theme={themeName} query={findQuery} onQueryChange={changeFindQuery} replacement={findReplacement} onReplacementChange={setFindReplacement} matchCase={Boolean(findOptions.matchCase)} wholeWord={Boolean(findOptions.wholeWord)} onOptionChange={changeFindOption} status={findStatus(findMatchesList, findIndex, findQuery)} hasMatches={findMatchesList.length > 0} onNext={() => stepFind("next")} onPrevious={() => stepFind("previous")} onReplace={replaceCurrentMatch} onReplaceAll={replaceEveryMatch} /> : null}
+      {paletteOpen ? <CommandPalette open={paletteOpen} onOpenChange={changePaletteOpen} theme={themeName} commands={paletteCommands} onRun={runPaletteCommand} /> : null}
+      {conflictOpen && visibleConflicts.length > 0 ? (
+        <ConflictRecoveryDialog
+          open={conflictOpen}
+          onOpenChange={(open) => {
+            if (!open) {
+              setDismissedConflictKeys((keys) => [...new Set([...keys, ...visibleConflicts.map(conflictKey)])]);
+            }
+          }}
+          records={visibleConflicts}
+          record={visibleConflicts[0]}
+          onRecover={(mode, documentId) => { void documents.recoverConflict(mode, documentId); }}
+          theme={themeName}
+        />
+      ) : null}
       <ToastProvider />
     </PageLayout>
   );

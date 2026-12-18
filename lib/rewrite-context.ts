@@ -36,7 +36,11 @@ export function surroundingContext(draft: string, selection: { start: number; en
   };
   const firstCompleteSentence = (value: string) => {
     const match = /[.!?…][)"'”]*(?:\s|$)/u.exec(value);
-    return match ? value.slice(0, match.index + 1).trim() : "";
+    // Keep the whole match, including a closing quote or bracket after the
+    // terminator. Slicing at `match.index + 1` stopped at the full stop and
+    // left "He replied \"fine." as context — a half sentence with an unclosed
+    // quote, exactly the misleading fragment this boundary is meant to avoid.
+    return match ? value.slice(0, match.index + match[0].length).trim() : "";
   };
   return { contextBefore: lastCompleteSentence(before), contextAfter: firstCompleteSentence(after) };
 }

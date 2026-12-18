@@ -11,6 +11,8 @@ interface TopBarProps {
   saveError?: string | null;
   onSaveTitle: (title: string) => void;
   onOpenSettings: () => void;
+  onResolveConflict?: () => void;
+  hasConflict?: boolean;
   isPrivate?: boolean;
   darkMode: boolean;
   onThemeChange: (dark: boolean) => void;
@@ -22,6 +24,8 @@ export function TopBar({
   saveError,
   onSaveTitle,
   onOpenSettings,
+  onResolveConflict,
+  hasConflict = false,
   isPrivate = true,
   darkMode,
   onThemeChange,
@@ -64,6 +68,11 @@ export function TopBar({
       </div>
       
       <div className="topbar-actions">
+        {hasConflict && onResolveConflict && (
+          <Button variant="outline" aria-label="Resolve draft conflict" onClick={onResolveConflict}>
+            Resolve conflict
+          </Button>
+        )}
         <div className="privacy-pill">
           <span className="privacy-dot" />
           Local-first, cloud opt-in

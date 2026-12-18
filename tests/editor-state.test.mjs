@@ -29,6 +29,16 @@ test("new drafts require confirmation and start their own history", async () => 
   assert.doesNotMatch(start[1], /resetHistory/u);
 });
 
+test("cancelling a new draft never submits the dialog form", async () => {
+  const dialog = await readFile(new URL("../components/draftwise/dialogs/NewDraftDialog.tsx", import.meta.url), "utf8");
+  const cancel = dialog.match(/<Button\b[\s\S]*?>Cancel<\/Button>/u);
+  assert.ok(cancel, "the new-document dialog should have a Cancel button");
+  assert.match(cancel[0], /type="button"/u,
+    "Cancel is inside the form, so omitting type makes the browser submit it and create a draft");
+  assert.match(dialog, /<Button type="submit">Create document<\/Button>/u,
+    "the explicit Create document submit path must remain unchanged");
+});
+
 test("destructive local-data clearing is confirmed and editor shortcuts do not fire behind dialogs", async () => {
   const page = await readFile(pageUrl, "utf8");
   // The confirmation lives in its own component; the page only renders it.
@@ -93,4 +103,71 @@ test("undo and redo cancel stale rewrite state and reset selection", async () =>
   assert.match(applyHistory[1], /updateDraft\(next, false\)/u);
   assert.match(applyHistory[1], /setSelection\(\{ start: 0, end: 0 \}\)/u);
   assert.match(applyHistory[1], /setActiveIssueId\(null\)/u);
+});
+
+test("save shortcut is gated by every open dialog", async () => {
+  const page = await readFile(pageUrl, "utf8");
+  assert.match(page, /const dialogOpen = settingsOpen \|\| shortcutsOpen \|\| newDraftOpen \|\| clearDataOpen \|\| paletteOpen \|\| findOpen \|\| conflictOpen;/u);
+  const save = page.match(/if \(modifier && event\.key\.toLowerCase\(\) === "s"\) \{([\s\S]*?)\n      \}/u);
+  assert.ok(save, "the save shortcut branch should exist");
+  assert.match(save[1], /event\.preventDefault\(\);/u,
+    "a blocked shortcut must not open the browser's Save Page dialog");
+  assert.match(save[1], /if \(saveKeyAllowed\(event, \{ dialogOpen \}\)\)/u);
+  assert.match(save[1], /documents\.saveSnapshot\("manual"\);/u);
+  assert.match(save[1], /saveAll\(\);/u);
+});
+
+test("history shortcuts claim only the registered draft editor", async () => {
+  const page = await readFile(pageUrl, "utf8");
+  const conflict = await readFile(
+    new URL("../components/draftwise/dialogs/ConflictRecoveryDialog.tsx", import.meta.url), "utf8");
+  const rewrite = await readFile(
+    new URL("../components/draftwise/RewritePreview.tsx", import.meta.url), "utf8");
+
+  // Other textareas are not the document history's owner. In particular, the
+  // conflict comparison is read-only and the rewrite box edits a preview;
+  // treating either as the draft made Ctrl+Z/Ctrl+Y rewrite the active draft
+  // while the writer was working in that other control.
+  assert.match(page, /const inEditor = event\.target === textareaRef\.current;/u);
+  assert.doesNotMatch(page, /const inEditor = event\.target instanceof HTMLTextAreaElement;/u);
+  assert.match(conflict, /<textarea[\s\S]*?readOnly/u);
+  assert.match(rewrite, /<textarea id="rewrite-replacement"/u);
+});
+
+test("the command palette shortcut cannot open over another dialog", async () => {
+  const page = await readFile(pageUrl, "utf8");
+  const branch = page.match(/if \(modifier && event\.key\.toLowerCase\(\) === "k"\) \{([\s\S]*?)\n      \}/u);
+  assert.ok(branch, "the command palette shortcut branch should exist");
+  assert.match(branch[1], /if \(paletteKeyAllowed\(event, \{ paletteOpen, dialogOpen \}\)\)/u);
+  assert.match(branch[1], /if \(!paletteOpen\) openPalette\(\);/u,
+    "the ordinary no-dialog opening path must remain");
+  assert.match(branch[1], /else changePaletteOpen\(false\);/u,
+    "an open palette must still close with the same shortcut");
+});
+
+test("dashboard and palette new-document actions share the confirmation guard", async () => {
+  const page = await readFile(pageUrl, "utf8");
+  const dashboard = page.match(/<DocumentDashboard[\s\S]*?onNew=\{([A-Za-z0-9_]+)\}/u);
+  assert.equal(dashboard?.[1], "newDocument",
+    "the dashboard must ask before leaving a draft with existing words");
+  const palette = page.match(/case "new-draft":\s*([A-Za-z0-9_]+)\(\);/u);
+  assert.equal(palette?.[1], "newDocument",
+    "the palette must use the same guarded request as the dashboard and editor");
+  const guard = page.match(/const newDocument = useCallback\(\(\) => \{[\s\S]*?\n  \}, \[documents\.active, startNewDocument\]\);/u);
+  assert.ok(guard, "the shared new-document request should exist");
+  assert.match(guard[0], /if \(!\(documents\.active\?\.draft \?\? ""\)\.trim\(\)\)/u);
+  assert.match(guard[0], /setNewDraftOpen\(true\)/u);
+});
+
+test("help shortcut cannot stack over a dialog or rewrite preview", async () => {
+  const page = await readFile(pageUrl, "utf8");
+  const overlay = await readFile(
+    new URL("../components/draftwise/dialogs/KeyboardShortcutsOverlay.tsx", import.meta.url), "utf8");
+  const branch = page.match(/if \(shortcutsKeyAllowed\(event, \{ dialogOpen, rewritePreviewOpen: Boolean\(rewritePreview\) \}\)\) \{([\s\S]*?)\n      \}/u);
+  assert.ok(branch, "the help shortcut should use the shared context guard");
+  assert.match(branch[1], /event\.preventDefault\(\);/u);
+  assert.match(branch[1], /setShortcutsOpen\(true\);/u);
+  assert.match(page, /const dialogOpen = settingsOpen \|\| shortcutsOpen \|\| newDraftOpen \|\| clearDataOpen \|\| paletteOpen \|\| findOpen \|\| conflictOpen;/u);
+  assert.doesNotMatch(overlay, /anywhere to open this dialog again/u);
+  assert.match(overlay, /outside a text field, dialog, or rewrite preview/u);
 });

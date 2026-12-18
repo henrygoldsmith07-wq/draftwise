@@ -1,4 +1,11 @@
 import {
+  clearConflictRecord,
+  readConflictRecords,
+  writeConflictRecord,
+  type ConflictMode,
+  type ConflictRecord,
+} from "./conflict-recovery.ts";
+import {
   createDocument,
   createDocumentId,
   countWords,
@@ -47,6 +54,20 @@ export interface DocumentLifecycleState {
   saveStatus: DocumentSaveStatus;
   /** Which storage tier actually holds the documents right now. */
   storageMode: "indexeddb" | "localstorage" | "memory";
+  /**
+   * Set when another tab wrote a newer version of the active document while
+   * this tab had unsaved edits. The local text is kept; the writer is told so
+   * they can choose, rather than one version silently replacing the other.
+   */
+  crossTabConflict: boolean;
+  /**
+   * Unresolved conflicts carried across reloads, one per affected document.
+   * Each holds the exact unsaved text and the exact newer saved text, so a
+   * conflict in one draft can never hide another draft's unsaved work.
+   */
+  pendingConflicts: ConflictRecord[];
+  /** Convenience view of the first pending conflict, for single-conflict callers. */
+  pendingConflict: ConflictRecord | null;
 }
 
 export interface DocumentsSeed {
@@ -55,7 +76,7 @@ export interface DocumentsSeed {
 }
 
 export function emptyLifecycleState(): DocumentLifecycleState {
-  return { documents: [], activeId: "", hydrated: false, saveStatus: "idle", storageMode: "memory" };
+  return { documents: [], activeId: "", hydrated: false, saveStatus: "idle", storageMode: "memory", crossTabConflict: false, pendingConflicts: [], pendingConflict: null };
 }
 
 function readStorageMode(backend: DocumentStoreBackend): DocumentLifecycleState["storageMode"] {
@@ -123,6 +144,8 @@ export class DocumentLifecycle {
   private latest = new Map<string, StoredDocument>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private loadPromise: Promise<void> | null = null;
+  /** Observers notified after a document is successfully persisted, for cross-tab broadcast. */
+  private writeListeners = new Set<(document: StoredDocument) => void>();
 
   constructor(backend: DocumentStoreBackend, seed: DocumentsSeed) {
     this.backend = backend;
@@ -141,6 +164,24 @@ export class DocumentLifecycle {
       this.listeners.delete(listener);
     };
   };
+
+  /** Observe successful writes so another tab can be told about new text. */
+  subscribeToWrites = (listener: (document: StoredDocument) => void) => {
+    this.writeListeners.add(listener);
+    return () => {
+      this.writeListeners.delete(listener);
+    };
+  };
+
+  private announceWrite(document: StoredDocument) {
+    for (const listener of this.writeListeners) {
+      try {
+        listener(document);
+      } catch {
+        // A broken cross-tab listener must never fail the actual save.
+      }
+    }
+  }
 
   getSnapshot = (): DocumentLifecycleState => this.state;
 
@@ -166,6 +207,15 @@ export class DocumentLifecycle {
     if (this.loadPromise) return this.loadPromise;
     const seed: DocumentsSeed = { ...this.seed, ...seedOverride };
     this.loadPromise = (async () => {
+      // Unresolved conflicts are durable: the unsaved text would otherwise be
+      // lost on reload, leaving only the newer saved version to be seen. Read
+      // the whole collection so one draft's conflict cannot hide another's.
+      const pendingConflicts = readConflictRecords();
+      this.setState({
+        crossTabConflict: pendingConflicts.length > 0,
+        pendingConflicts,
+        pendingConflict: pendingConflicts[0] ?? null,
+      });
       const stored = await this.backend.list();
       // A deletion that failed in an earlier session is still our job. The
       // ids are persisted, so re-queue them here and hide those documents:
@@ -257,6 +307,7 @@ export class DocumentLifecycle {
     for (const document of batch) {
       try {
         await this.backend.put(document);
+        this.announceWrite(document);
       } catch {
         failed = true;
         // Both guards are needed. HEAD's check avoids overwriting a newer edit
@@ -292,7 +343,7 @@ export class DocumentLifecycle {
       try {
         // put() is async: without a rejection handler a failed exit write
         // silently drops the queued copy, and the next exit finds nothing.
-        void this.backend.put(document).catch(requeue);
+        void this.backend.put(document).then(() => this.announceWrite(document)).catch(requeue);
       } catch {
         requeue();
       }
@@ -326,9 +377,132 @@ export class DocumentLifecycle {
       wordCount: patch.draft !== undefined ? countWords(patch.draft) : current.wordCount,
     };
     const next = snapshot ? recordSnapshot(merged, snapshot) : merged;
+    // Keep any unresolved conflict visible: a fresh edit is not an explicit
+    // decision to discard the other tab's text, so the recovery action stays
+    // available until the writer chooses one.
     this.setState({ documents: this.state.documents.map((document) => (document.id === id ? next : document)) });
     this.queueWrite(next);
     return true;
+  }
+
+  /**
+   * Apply a document written by another tab. Called by the cross-tab adapter
+   * with a document already read from shared storage, so no transport detail
+   * lives here. Adoption is conservative:
+   *
+   * - a tab with unsaved work for this id never adopts (that would lose text);
+   *   it raises a conflict flag so the UI can tell the writer;
+   * - an incoming version that is not newer is ignored, which also suppresses
+   *   a tab's own broadcast echoing back;
+   * - a brand-new document from another tab is added to the library.
+   *
+   * Returns what happened so the adapter and tests can assert it.
+   */
+  adoptExternalDocument(incoming: StoredDocument): "adopted" | "conflict" | "ignored" {
+    if (!this.state.hydrated) return "ignored";
+    const current = this.findById(incoming.id);
+    if (!current) {
+      // A document another tab created. Do not overwrite any local document
+      // with the same id (there is none), and do not steal focus.
+      this.setState({ documents: [...this.state.documents, incoming] });
+      return "adopted";
+    }
+    // Wall-clock stamps have millisecond resolution, so two tabs can edit in
+    // the same millisecond. Equal stamps with different text are a genuine
+    // divergence, not an echo: treat them like a newer incoming version. An
+    // identical draft is the tab hearing its own broadcast and is ignored.
+    const sameVersion = incoming.updatedAt === current.updatedAt
+      && incoming.draft === current.draft && incoming.title === current.title;
+    if (incoming.updatedAt < current.updatedAt || (incoming.updatedAt === current.updatedAt && sameVersion)) return "ignored";
+    if (this.pending.has(incoming.id)) {
+      // Persist both exact texts before anything can be flushed over the other
+      // version. This is what makes the conflict recoverable after a reload.
+      const record: ConflictRecord = {
+        documentId: incoming.id,
+        localDraft: current.draft,
+        localTitle: current.title,
+        savedDraft: incoming.draft,
+        savedTitle: incoming.title,
+        savedUpdatedAt: incoming.updatedAt,
+        detectedAt: Date.now(),
+      };
+      writeConflictRecord(record);
+      const pendingConflicts = [record, ...this.state.pendingConflicts.filter((item) => item.documentId !== incoming.id)];
+      this.setState({ crossTabConflict: true, pendingConflicts, pendingConflict: pendingConflicts[0] });
+      return "conflict";
+    }
+    // No unsaved local work: adopt the newer version verbatim. Keep the active
+    // document selected even if its text changed underneath us.
+    this.setState({
+      documents: this.state.documents.map((document) => (document.id === incoming.id ? incoming : document)),
+    });
+    return "adopted";
+  }
+
+  /**
+   * Dismiss a conflict without choosing. With no id, every conflict goes;
+   * with an id, only that document's conflict is dropped and the others stay
+   * available for recovery.
+   */
+  acknowledgeCrossTabConflict(documentId?: string) {
+    clearConflictRecord(documentId);
+    const pendingConflicts = documentId === undefined
+      ? []
+      : this.state.pendingConflicts.filter((item) => item.documentId !== documentId);
+    if (this.state.crossTabConflict || this.state.pendingConflicts.length > 0 || this.state.pendingConflict) {
+      this.setState({
+        crossTabConflict: pendingConflicts.length > 0,
+        pendingConflicts,
+        pendingConflict: pendingConflicts[0] ?? null,
+      });
+    }
+  }
+
+  /**
+   * Explicitly resolve a conflict, preserving the exact texts the writer saw.
+   *
+   * - "keep-both": the unsaved text becomes the active draft and the newer
+   *   saved text is copied into a separate document, so neither is lost;
+   * - "keep-mine": only the unsaved text is kept;
+   * - "use-saved": only the newer saved text is kept.
+   *
+   * Returns true only when both stores accepted the resulting writes.
+   */
+  async recoverConflict(mode: ConflictMode, documentId?: string): Promise<boolean> {
+    const record = documentId
+      ? this.state.pendingConflicts.find((item) => item.documentId === documentId) ?? null
+      : this.state.pendingConflict;
+    if (!record) return false;
+    const original = this.findById(record.documentId);
+    if (!original) return false;
+
+    if (mode === "use-saved") {
+      this.updateDocument(record.documentId, { draft: record.savedDraft, title: record.savedTitle });
+    } else {
+      this.updateDocument(record.documentId, { draft: record.localDraft, title: record.localTitle });
+      if (mode === "keep-both") {
+        const copy = createDocument(
+          `${record.savedTitle} (saved version)`,
+          record.savedDraft,
+          Date.now(),
+          original.goals,
+          original.dialect,
+        );
+        this.setState({ documents: [copy, ...this.state.documents] });
+        this.queueWrite(copy);
+      }
+    }
+
+    // The decision is final for this document only. Other drafts still have
+    // their own unresolved conflicts and remain recoverable after reload.
+    clearConflictRecord(record.documentId);
+    const pendingConflicts = this.state.pendingConflicts.filter((item) => item.documentId !== record.documentId);
+    this.setState({
+      crossTabConflict: pendingConflicts.length > 0,
+      pendingConflicts,
+      pendingConflict: pendingConflicts[0] ?? null,
+    });
+    return await this.flush();
   }
 
   updateActive(patch: Partial<Pick<StoredDocument, "title" | "draft" | "review" | "goals" | "dialect">>, snapshot?: DocumentSnapshot["reason"]): boolean {
@@ -385,6 +559,16 @@ export class DocumentLifecycle {
     this.pending.delete(id);
     // A removed document must never be persisted by a write still in flight.
     this.latest.delete(id);
+    // Deleting a draft also drops its unresolved conflict: keeping a record for
+    // a document that no longer exists would offer recovery of work that is
+    // no longer part of the library.
+    clearConflictRecord(id);
+    const pendingConflicts = this.state.pendingConflicts.filter((item) => item.documentId !== id);
+    const conflictPatch: Partial<DocumentLifecycleState> = {
+      pendingConflicts,
+      pendingConflict: pendingConflicts[0] ?? null,
+      crossTabConflict: pendingConflicts.length > 0,
+    };
     const next = this.state.documents.filter((document) => document.id !== id);
     const removedActive = id === this.state.activeId;
     let statePatch: Partial<DocumentLifecycleState>;
@@ -392,11 +576,11 @@ export class DocumentLifecycle {
       // The editor must always have a real document behind it. The fresh
       // document is a new identity: the deleted one is not resurrected.
       const fresh = createDocument("Untitled draft", "");
-      statePatch = { documents: [fresh], activeId: fresh.id };
+      statePatch = { ...conflictPatch, documents: [fresh], activeId: fresh.id };
       this.setState(statePatch);
       this.queueWrite(fresh);
     } else {
-      statePatch = { documents: next, activeId: removedActive ? next[0].id : this.state.activeId };
+      statePatch = { ...conflictPatch, documents: next, activeId: removedActive ? next[0].id : this.state.activeId };
       this.setState(statePatch);
     }
     return this.backend.remove(id).then(
@@ -609,6 +793,7 @@ export class DocumentLifecycle {
     for (const document of additions) {
       try {
         await this.backend.put(document);
+        this.announceWrite(document);
       } catch {
         failed = true;
         if (this.latest.get(document.id) === document) this.pending.set(document.id, document);
@@ -623,6 +808,9 @@ export class DocumentLifecycle {
 
   /** Remove every trace of stored documents and return to a clean first-run state. */
   async clearAll(freshSeed: DocumentsSeed = this.seed): Promise<void> {
+    // "Clear all local data" must leave no recovery record behind: an old
+    // conflict would reopen against a brand-new document on the next load.
+    clearConflictRecord();
     this.pending.clear();
     this.latest.clear();
     if (this.timer !== null) {
@@ -635,6 +823,6 @@ export class DocumentLifecycle {
     this.latest.set(fresh.id, fresh);
     this.pendingDeletions.clear();
     writePersistedDeletions(this.pendingDeletions);
-    this.setState({ documents: [fresh], activeId: fresh.id, saveStatus: "saved" });
+    this.setState({ documents: [fresh], activeId: fresh.id, saveStatus: "saved", crossTabConflict: false, pendingConflicts: [], pendingConflict: null });
   }
 }

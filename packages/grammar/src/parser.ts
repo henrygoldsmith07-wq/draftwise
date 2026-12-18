@@ -79,8 +79,30 @@ function sentenceSpans(text: string, allTokens?: Token[]): SentenceSpan[] {
     const start = (match.index ?? 0) + leading;
     const end = (match.index ?? 0) + raw.trimEnd().length;
     if (!text.slice(start, end).trim()) continue;
-    addSpan(start, end);
-    consumedTo = (match.index ?? 0) + raw.length;
+    // The pattern only reports runs that end in a terminator. Text between
+    // two such runs (a line without a full stop, a bullet, a heading, a URL
+    // whose terminator is more than 400 chars away) is not matched at all.
+    // Adding only the matched runs let those words fall through the gap: a
+    // document like "A. B\nC. D" lost "B" from its sentence spans entirely,
+    // so sentence-level stats counted 3 of 4 words. Treat each gap as its own
+    // sentence so every token appears in exactly one span.
+    if (start > consumedTo) {
+      // A 400-char-capped match can begin mid-word, leaving the head of a long
+      // sentence in the gap. When a token straddles the boundary, the gap and
+      // the match are one sentence, so extend the match back to the gap start.
+      let boundary = tokenIndex;
+      while (boundary < tokens.length && tokens[boundary].end <= start) boundary += 1;
+      const straddles = boundary < tokens.length && tokens[boundary].start < start;
+      if (straddles) {
+        addSpan(consumedTo, end);
+      } else {
+        addSpan(consumedTo, start);
+        addSpan(start, end);
+      }
+    } else {
+      addSpan(start, end);
+    }
+    consumedTo = end;
   }
 
   // Whatever follows the last terminator is a sentence in its own right.

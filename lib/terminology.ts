@@ -23,6 +23,17 @@ export const MAX_TERM_CHARS = 80;
 export const MAX_SWAPS_PER_DOCUMENT = 50;
 export const MAX_SWAP_CHARS = 80;
 
+/**
+ * Store a swap as a plain own data property. Assigning `swaps[from] = to` on a
+ * normal object lets a key such as "__proto__" hit the inherited setter, which
+ * changes the object's prototype instead of storing the entry, so that swap
+ * silently vanished. defineProperty always creates an ordinary own key, so
+ * every valid term survives regardless of its spelling.
+ */
+function setSwap(target: Record<string, string>, from: string, to: string): void {
+  Object.defineProperty(target, from, { value: to, enumerable: true, configurable: true, writable: true });
+}
+
 /** Split free text on commas/newlines into cleaned, deduplicated terms. */
 export function parseTerminologyList(input: string): string[] {
   const terms: string[] = [];
@@ -67,7 +78,7 @@ export function parsePreferredReplacements(input: string): Record<string, string
     const key = from.toLocaleLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    swaps[from] = to;
+    setSwap(swaps, from, to);
     if (Object.keys(swaps).length >= MAX_SWAPS_PER_DOCUMENT) break;
   }
   return swaps;
@@ -92,7 +103,7 @@ export function cleanPreferredReplacements(value: unknown): Record<string, strin
     const key = from.toLocaleLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    swaps[from] = to;
+    setSwap(swaps, from, to);
     if (Object.keys(swaps).length >= MAX_SWAPS_PER_DOCUMENT) break;
   }
   return swaps;
@@ -123,7 +134,7 @@ export function resolvePreferredTerminology(
     if (typeof to !== "string") continue;
     if (!from || !to) continue;
     if (claimed.has(from.toLocaleLowerCase())) continue;
-    merged[from] = to;
+    setSwap(merged, from, to);
     claimed.add(from.toLocaleLowerCase());
   }
   return { merged, documentFroms };

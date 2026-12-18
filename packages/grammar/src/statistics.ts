@@ -93,12 +93,18 @@ export function getWritingStats(text: string, document = parseDocument(text)): W
   // passive rate to 100% on clean prose and costing 12 clarity points.
   const passiveParticiple = String.raw`(?:\p{L}+ed|\p{L}*(?:aken|idden|iven|oken|olen|osen|rozen|ritten|roken|hosen|riven|oven|eaten|beaten|fallen|known|grown|shown|thrown|seen|gone|done|built|spent|sent|kept|left|lost|held|made|paid|said|sold|told|found|bound|ground|wound|lent|bent|felt|dealt|swept|crept))`;
   const passiveVoicePattern = new RegExp(String.raw`\b(?:was|were|is|are|be|been|being)\s+(?:being\s+)?${passiveParticiple}\b`, "giu");
-  const passiveVoiceSentencePattern = new RegExp(passiveVoicePattern.source, "iu");
   const stativeEdAdjectives = new Set(
     "red tired naked sacred beloved aged wicked learned crooked jagged ragged blessed cursed diseased supposed used pleased prepared concerned involved married unmarried talented gifted limited unlimited reserved content confident silent violent".split(" "));
-  const passiveVoice = [...text.matchAll(passiveVoicePattern)]
-    .filter((match) => !stativeEdAdjectives.has(match[0].replace(/^\S+\s+/u, "").toLocaleLowerCase())).length;
-  const passiveVoiceSentences = sentences.filter((sentence) => passiveVoiceSentencePattern.test(sentence.text)).length;
+  // Both the reported count and the percentage that feeds the clarity score
+  // must use the same stative filter. Testing the raw pattern per sentence
+  // counted "He was tired." as 100% passive even though the count above was 0,
+  // costing clean prose 12 clarity points. A sentence is passive only when it
+  // has at least one match that survives the filter.
+  const isPassive = (match: RegExpMatchArray) =>
+    !stativeEdAdjectives.has(match[0].replace(/^\S+\s+/u, "").toLocaleLowerCase());
+  const passiveVoice = [...text.matchAll(passiveVoicePattern)].filter(isPassive).length;
+  const passiveVoiceSentences = sentences.filter((sentence) =>
+    [...sentence.text.matchAll(passiveVoicePattern)].some(isPassive)).length;
   return {
     words,
     characters: text.length,

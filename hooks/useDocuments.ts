@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createDocumentBackend, summariseDocuments, type DocumentSummary, type DocumentReview, type StoredDocument } from "@/lib/documents";
 import { DocumentLifecycle, type DocumentSaveStatus, type DocumentsSeed } from "@/lib/document-lifecycle";
+import { createCrossTabTransport } from "@/lib/cross-tab-sync";
+import type { ConflictMode } from "@/lib/conflict-recovery";
 
 /**
  * Thin React adapter over DocumentLifecycle, which owns the document state,
@@ -32,16 +34,67 @@ export function useDocuments(seed: DocumentsSeed, ready = true, preferredActiveI
   useEffect(() => {
     const flushSync = () => lifecycle.flushSync();
     const onVisibility = () => {
-      if (document.visibilityState === "hidden") lifecycle.flushSync();
+      if (document.visibilityState === "hidden") {
+        lifecycle.flushSync();
+        return;
+      }
+      // Coming back to a background tab: an event may have been missed while
+      // the tab was suspended. Reconcile the active document from storage with
+      // the same conservative adoption rule.
+      const id = lifecycle.activeId;
+      if (!id) return;
+      void lifecycle.store.get(id).then((incoming) => {
+        if (incoming) lifecycle.adoptExternalDocument(incoming);
+      });
+    };
+    const onFocus = () => {
+      const id = lifecycle.activeId;
+      if (!id) return;
+      void lifecycle.store.get(id).then((incoming) => {
+        if (incoming) lifecycle.adoptExternalDocument(incoming);
+      });
     };
     window.addEventListener("beforeunload", flushSync);
     window.addEventListener("pagehide", flushSync);
+    window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.removeEventListener("beforeunload", flushSync);
       window.removeEventListener("pagehide", flushSync);
+      window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
       lifecycle.flushSync();
+    };
+  }, [lifecycle]);
+
+  // Cross-tab coordination. A write in another tab carries only the id and
+  // stamp; the document is read back from the shared store, never trusted from
+  // the message. lifecycle.adoptExternalDocument applies the conservative merge
+  // (newer wins only when this tab has no unsaved edits).
+  useEffect(() => {
+    const transport = createCrossTabTransport();
+    if (!transport) return;
+    const origin = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const unsubscribeWrite = lifecycle.subscribeToWrites((document) => {
+      transport.post({
+        origin,
+        id: document.id,
+        updatedAt: document.updatedAt,
+        draft: document.draft,
+        title: document.title,
+      });
+    });
+    const unsubscribeListen = transport.listen(async (message) => {
+      if (message.origin === origin) return;
+      const incoming = await lifecycle.store.get(message.id);
+      if (!incoming) return;
+      // The stamp in the message is only a hint; a stale transport event must
+      // not adopt an older on-disk copy over newer local work.
+      lifecycle.adoptExternalDocument(incoming);
+    });
+    return () => {
+      unsubscribeWrite();
+      unsubscribeListen();
     };
   }, [lifecycle]);
 
@@ -63,6 +116,11 @@ export function useDocuments(seed: DocumentsSeed, ready = true, preferredActiveI
     hydrated: state.hydrated,
     saveStatus: state.saveStatus as DocumentSaveStatus,
     storageMode: state.storageMode,
+    crossTabConflict: state.crossTabConflict,
+    pendingConflicts: state.pendingConflicts,
+    pendingConflict: state.pendingConflict,
+    acknowledgeCrossTabConflict: useCallback((documentId?: string) => lifecycle.acknowledgeCrossTabConflict(documentId), [lifecycle]),
+    recoverConflict: useCallback((mode: ConflictMode, documentId?: string) => lifecycle.recoverConflict(mode, documentId), [lifecycle]),
     open: useCallback((id: string) => lifecycle.open(id), [lifecycle]),
     updateActive: useCallback((patch: Partial<Pick<StoredDocument, "title" | "draft" | "goals" | "dialect">>, snapshot?: "autosave" | "manual" | "import") => lifecycle.updateActive(patch, snapshot), [lifecycle]),
     recordReview: useCallback((review: DocumentReview) => lifecycle.recordReview(review), [lifecycle]),

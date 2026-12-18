@@ -82,6 +82,31 @@ test("unreadable document entries are skipped and reported, not fatal", () => {
   assert.equal(result.warnings.length, 1);
 });
 
+test("duplicate document ids are relabelled so a backup cannot give two drafts one identity", async () => {
+  const first = createDocument("First", "alpha");
+  const second = { ...createDocument("Second", "beta"), id: first.id };
+  const backup = buildBackup({
+    documents: [first, second],
+    workspace: workspace(),
+    activity: { version: 1, days: [] },
+  });
+  const result = parseBackup(serializeBackup(backup));
+  assert.equal(result.ok, true);
+  const ids = result.backup.documents.map((document) => document.id);
+  assert.equal(new Set(ids).size, 2);
+  assert.equal(ids[0], first.id);
+  assert.notEqual(ids[1], first.id);
+  assert.deepEqual(result.backup.documents.map((document) => document.draft), ["alpha", "beta"]);
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /fresh id/);
+
+  // Both drafts survive a merge as distinct documents.
+  const lifecycle = new DocumentLifecycle(new MemoryDocumentBackend(), seed);
+  const merged = await lifecycle.mergeAll(result.backup.documents);
+  assert.equal(merged.ok, true);
+  assert.equal(new Set(lifecycle.documents.map((document) => document.id)).size, 2);
+});
+
 test("unreadable activity is dropped with a warning while documents restore", () => {
   const backup = sampleBackup();
   backup.activity = { version: 1, days: [{ date: "yesterday", words: "lots", activeMs: -3 }] };

@@ -18,10 +18,17 @@ const SHORTCUT_GROUPS = [
   {
     title: "Document",
     shortcuts: [
+      ["Open command palette", "⌘ + K / Ctrl + K"],
       ["Save a checkpoint", "⌘ + S / Ctrl + S"],
       ["Undo (in the draft)", "⌘ + Z / Ctrl + Z"],
       ["Redo (in the draft)", "⌘ + Shift + Z / Ctrl + Y"],
       ["Show this help", "?"],
+    ],
+  },
+  {
+    title: "Editing",
+    shortcuts: [
+      ["Find and replace in this draft", "⌘ + F / Ctrl + F"],
     ],
   },
   {
@@ -30,10 +37,11 @@ const SHORTCUT_GROUPS = [
       ["Next suggestion", "⌘ + ↓ / Ctrl + ↓"],
       ["Previous suggestion", "⌘ + ↑ / Ctrl + ↑"],
       ["Accept suggestion", "⌘ + Enter / Ctrl + Enter"],
-      // Remote addition: implemented by the acceptAll branch of the same
-      // global handler. It intentionally shares modifier+Enter with the
-      // single-suggestion accept above (the handler routes by context).
-      ["Accept all visible suggestions", "⌘ + Enter / Ctrl + Enter"],
+      // Accept-all owns a distinct shifted binding. It used to share plain
+      // Ctrl+Enter with the single accept above, which claimed the key first,
+      // so the bulk rewrite fired only from unrelated views and open dialogs
+      // and never from the editor where this dialog promised it.
+      ["Accept all visible suggestions", "⌘ + Shift + Enter / Ctrl + Shift + Enter"],
       ["Dismiss suggestion", "⌘ + Backspace / Ctrl + Backspace"],
       ["Close rewrite preview", "Esc"],
     ],
@@ -73,7 +81,7 @@ export function KeyboardShortcutsOverlay({ open, onOpenChange, theme }: Keyboard
         <div className="text-sm text-muted-foreground mt-4">
           Press{" "}
           <kbd className="keyboard-key">?</kbd>{" "}
-          anywhere to open this dialog again.
+          outside a text field, dialog, or rewrite preview to open this help.
         </div>
       </DialogContent>
     </Dialog>

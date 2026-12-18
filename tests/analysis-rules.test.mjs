@@ -253,6 +253,22 @@ test("analyzeDocument shares sentence and paragraph measurements with stats", ()
   assert.deepEqual(stats.paragraphLengths, document.paragraphLengths);
 });
 
+test("sentence spans never drop words in text between terminators", () => {
+  // The terminator pattern only reports runs ending in .!?… . Text in the
+  // gap between two such runs used to fall through: "B" below vanished from
+  // every sentence span, so sentence-level stats counted 3 of 4 words.
+  const text = "A. B\nC. D";
+  const document = analyzeDocument(text);
+  assert.equal(document.tokens.length, 4);
+  const sentenceTokens = document.sentences.flatMap((sentence) => sentence.tokens);
+  assert.deepEqual(sentenceTokens.map((token) => token.value), ["A", "B", "C", "D"]);
+  assert.equal(document.sentenceLengths.reduce((total, length) => total + length, 0), 4);
+
+  // A well-formed draft is unchanged by the gap handling.
+  const clean = analyzeDocument("A clear sentence. Another useful result.\n\nA final paragraph.");
+  assert.deepEqual(clean.sentenceLengths, [3, 3, 3]);
+});
+
 test("debug analysis diagnostics expose timing without changing normal issue metadata", () => {
   const previous = globalThis.DraftwiseDebug;
   globalThis.DraftwiseDebug = true;

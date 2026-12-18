@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  acceptAllKeyAllowed,
   issueForReviewAction,
   reviewActionForKey,
   reviewAnnouncement,
+  saveKeyAllowed,
+  shortcutsKeyAllowed,
   stepReviewIndex,
 } from "../lib/review-navigation.ts";
 
@@ -175,4 +178,140 @@ test("a finding with no automatic change says so instead of implying one", () =>
 test("the announcement falls back to the category when there is no title", () => {
   const issue = makeIssue({ title: "" });
   assert.match(reviewAnnouncement(issue, 0, 1), /conciseness/u);
+});
+
+/**
+ * Bulk accept (accept-all) routing.
+ *
+ * The old inline branch shared plain Ctrl+Enter with the single accept and
+ * had no view or dialog guard, so it bulk-rewrote the active draft from the
+ * Documents search box, from other views and from inside open dialogs, while
+ * never firing in the editor where the shortcuts dialog promised it. These
+ * tests pin the replacement: a distinct shifted binding, confined to the
+ * write view, standing down wherever the review keys stand down.
+ */
+
+const writeView = { inWriteView: true, rewritePreviewOpen: false, conflictOpen: false };
+const bodyTarget = { tagName: "BODY", getAttribute: () => null, closest: () => null };
+const buttonTarget = { tagName: "BUTTON", getAttribute: () => null, closest: () => null };
+const titleInputTarget = { tagName: "INPUT", getAttribute: () => null, closest: () => null };
+const ctrlShiftEnter = (target) => ({ key: "Enter", ctrlKey: true, shiftKey: true, target });
+
+test("bulk accept fires on its own shifted binding in the write view", () => {
+  assert.equal(acceptAllKeyAllowed(ctrlShiftEnter(bodyTarget), writeView), true);
+  assert.equal(acceptAllKeyAllowed(ctrlShiftEnter(buttonTarget), writeView), true);
+  assert.equal(acceptAllKeyAllowed({ key: "Enter", metaKey: true, shiftKey: true, target: bodyTarget }, writeView), true);
+  // A single-line field keeps the review keys (see the test above), and the
+  // bulk binding obeys the same target guard, so it works from the title too.
+  assert.equal(acceptAllKeyAllowed(ctrlShiftEnter(titleInputTarget), writeView), true);
+  // No target information at all is the body-equivalent case.
+  assert.equal(acceptAllKeyAllowed({ key: "Enter", ctrlKey: true, shiftKey: true, target: null }, writeView), true);
+});
+
+test("bulk accept never fires outside the write view", () => {
+  // The reproduced defect: Ctrl+Enter in the Documents search box and on
+  // Insights bulk-rewrote the active draft. Every non-write view (home,
+  // insights, history, extension) maps to inWriteView: false.
+  const outsideWriteView = { ...writeView, inWriteView: false };
+  assert.equal(acceptAllKeyAllowed(ctrlShiftEnter(bodyTarget), outsideWriteView), false);
+  assert.equal(acceptAllKeyAllowed(ctrlShiftEnter(buttonTarget), outsideWriteView), false);
+  assert.equal(acceptAllKeyAllowed(ctrlShiftEnter(titleInputTarget), outsideWriteView), false);
+});
+
+test("bulk accept stands down during a rewrite preview or a pending conflict", () => {
+  assert.equal(acceptAllKeyAllowed(ctrlShiftEnter(bodyTarget), { ...writeView, rewritePreviewOpen: true }), false);
+  assert.equal(acceptAllKeyAllowed(ctrlShiftEnter(bodyTarget), { ...writeView, conflictOpen: true }), false);
+});
+
+test("bulk accept requires the shifted binding, so it cannot collide with single accept", () => {
+  // Plain Ctrl+Enter stays the single-suggestion accept: the review branch
+  // claims it and bulk accept must not also fire.
+  const plainCtrlEnter = { key: "Enter", ctrlKey: true, target: bodyTarget };
+  assert.equal(acceptAllKeyAllowed(plainCtrlEnter, writeView), false);
+  assert.equal(reviewActionForKey(plainCtrlEnter), "accept");
+  // And the shifted binding is not claimed by the review branch either.
+  assert.equal(reviewActionForKey(ctrlShiftEnter(bodyTarget)), null);
+  // No modifier, or alt, means the key belongs to the document or the OS.
+  assert.equal(acceptAllKeyAllowed({ key: "Enter", shiftKey: true, target: bodyTarget }, writeView), false);
+  assert.equal(acceptAllKeyAllowed({ key: "Enter", ctrlKey: true, altKey: true, shiftKey: true, target: bodyTarget }, writeView), false);
+  // A different key is never bulk accept.
+  assert.equal(acceptAllKeyAllowed({ key: "a", ctrlKey: true, shiftKey: true, target: bodyTarget }, writeView), false);
+});
+
+test("save shortcut stands down while a dialog owns the keyboard", () => {
+  const ctrlS = { key: "s", ctrlKey: true };
+  const cmdS = { key: "S", metaKey: true };
+  assert.equal(saveKeyAllowed(ctrlS, { dialogOpen: false }), true);
+  assert.equal(saveKeyAllowed(cmdS, { dialogOpen: false }), true);
+  assert.equal(saveKeyAllowed(ctrlS, { dialogOpen: true }), false);
+  assert.equal(saveKeyAllowed(cmdS, { dialogOpen: true }), false);
+  assert.equal(saveKeyAllowed({ key: "s" }, { dialogOpen: false }), false);
+  assert.equal(saveKeyAllowed({ key: "a", ctrlKey: true }, { dialogOpen: false }), false);
+});
+
+test("bulk accept never fires while focus is in a field or an open overlay", () => {
+  // The reproduced defect: Ctrl+Enter inside the find dialog and the conflict
+  // dialog bulk-rewrote the draft mid-task.
+  const guarded = [
+    { tagName: "TEXTAREA" },
+    { tagName: "SELECT" },
+    { tagName: "INPUT", getAttribute: (name) => (name === "role" ? "textbox" : null) },
+    { isContentEditable: true },
+    { tagName: "TEXTAREA", getAttribute: (name) => (name === "data-review-guard" ? "" : null) },
+    // Inside the find or conflict dialog, a menu, or the command palette list.
+    { tagName: "INPUT", getAttribute: () => null, closest: (s) => (s.includes("dialog") ? {} : null) },
+    { tagName: "BUTTON", getAttribute: () => null, closest: (s) => (s.includes("dialog") ? {} : null) },
+    { tagName: "BUTTON", getAttribute: () => null, closest: (s) => (s.includes("menu") ? {} : null) },
+    { tagName: "INPUT", getAttribute: () => null, closest: (s) => (s.includes("listbox") ? {} : null) },
+  ];
+  for (const target of guarded) {
+    assert.equal(acceptAllKeyAllowed(ctrlShiftEnter(target), writeView), false);
+    // The single-accept review keys stand down in the same contexts.
+    assert.equal(reviewActionForKey({ key: "Enter", ctrlKey: true, target }), null);
+  }
+});
+
+test("help shortcut opens from ordinary page controls", () => {
+  const context = { dialogOpen: false, rewritePreviewOpen: false };
+  assert.equal(shortcutsKeyAllowed({ key: "?", target: bodyTarget }, context), true);
+  assert.equal(shortcutsKeyAllowed({ key: "?", target: buttonTarget }, context), true);
+  assert.equal(shortcutsKeyAllowed({ key: "?", ctrlKey: true, target: bodyTarget }, context), false);
+  assert.equal(shortcutsKeyAllowed({ key: "?", metaKey: true, target: bodyTarget }, context), false);
+  assert.equal(shortcutsKeyAllowed({ key: "a", target: bodyTarget }, context), false);
+});
+
+test("help shortcut leaves text entry and editable content alone", () => {
+  const context = { dialogOpen: false, rewritePreviewOpen: false };
+  const targets = [
+    { tagName: "INPUT", getAttribute: () => null, closest: () => null },
+    { tagName: "TEXTAREA", getAttribute: () => null, closest: () => null },
+    { tagName: "SELECT", getAttribute: () => null, closest: () => null },
+    { tagName: "DIV", isContentEditable: true, getAttribute: () => null, closest: () => null },
+    { tagName: "DIV", getAttribute: (name) => (name === "role" ? "textbox" : null), closest: () => null },
+  ];
+  for (const target of targets) {
+    assert.equal(shortcutsKeyAllowed({ key: "?", target }, context), false);
+  }
+});
+
+test("help shortcut stands down for dialogs and rewrite previews", () => {
+  assert.equal(shortcutsKeyAllowed(
+    { key: "?", target: buttonTarget },
+    { dialogOpen: true, rewritePreviewOpen: false },
+  ), false);
+  assert.equal(shortcutsKeyAllowed(
+    { key: "?", target: buttonTarget },
+    { dialogOpen: false, rewritePreviewOpen: true },
+  ), false);
+
+  // Hand-rolled inline confirmations do not all share the page's dialog state.
+  const insideAlertdialog = {
+    tagName: "BUTTON",
+    getAttribute: () => null,
+    closest: (selector) => (selector.includes("alertdialog") ? {} : null),
+  };
+  assert.equal(shortcutsKeyAllowed(
+    { key: "?", target: insideAlertdialog },
+    { dialogOpen: false, rewritePreviewOpen: false },
+  ), false);
 });

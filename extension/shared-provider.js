@@ -869,8 +869,33 @@ function sentenceSpans(text, allTokens) {
         const end = (match.index ?? 0) + raw.trimEnd().length;
         if (!text.slice(start, end).trim())
             continue;
-        addSpan(start, end);
-        consumedTo = (match.index ?? 0) + raw.length;
+        // The pattern only reports runs that end in a terminator. Text between
+        // two such runs (a line without a full stop, a bullet, a heading, a URL
+        // whose terminator is more than 400 chars away) is not matched at all.
+        // Adding only the matched runs let those words fall through the gap: a
+        // document like "A. B\nC. D" lost "B" from its sentence spans entirely,
+        // so sentence-level stats counted 3 of 4 words. Treat each gap as its own
+        // sentence so every token appears in exactly one span.
+        if (start > consumedTo) {
+            // A 400-char-capped match can begin mid-word, leaving the head of a long
+            // sentence in the gap. When a token straddles the boundary, the gap and
+            // the match are one sentence, so extend the match back to the gap start.
+            let boundary = tokenIndex;
+            while (boundary < tokens.length && tokens[boundary].end <= start)
+                boundary += 1;
+            const straddles = boundary < tokens.length && tokens[boundary].start < start;
+            if (straddles) {
+                addSpan(consumedTo, end);
+            }
+            else {
+                addSpan(consumedTo, start);
+                addSpan(start, end);
+            }
+        }
+        else {
+            addSpan(start, end);
+        }
+        consumedTo = end;
     }
     // Whatever follows the last terminator is a sentence in its own right.
     const tailStart = text.slice(consumedTo).search(/\S/u);
@@ -4789,11 +4814,15 @@ function getWritingStats(text, document = parseDocument(text)) {
     // passive rate to 100% on clean prose and costing 12 clarity points.
     const passiveParticiple = String.raw `(?:\p{L}+ed|\p{L}*(?:aken|idden|iven|oken|olen|osen|rozen|ritten|roken|hosen|riven|oven|eaten|beaten|fallen|known|grown|shown|thrown|seen|gone|done|built|spent|sent|kept|left|lost|held|made|paid|said|sold|told|found|bound|ground|wound|lent|bent|felt|dealt|swept|crept))`;
     const passiveVoicePattern = new RegExp(String.raw `\b(?:was|were|is|are|be|been|being)\s+(?:being\s+)?${passiveParticiple}\b`, "giu");
-    const passiveVoiceSentencePattern = new RegExp(passiveVoicePattern.source, "iu");
     const stativeEdAdjectives = new Set("red tired naked sacred beloved aged wicked learned crooked jagged ragged blessed cursed diseased supposed used pleased prepared concerned involved married unmarried talented gifted limited unlimited reserved content confident silent violent".split(" "));
-    const passiveVoice = [...text.matchAll(passiveVoicePattern)]
-        .filter((match) => !stativeEdAdjectives.has(match[0].replace(/^\S+\s+/u, "").toLocaleLowerCase())).length;
-    const passiveVoiceSentences = sentences.filter((sentence) => passiveVoiceSentencePattern.test(sentence.text)).length;
+    // Both the reported count and the percentage that feeds the clarity score
+    // must use the same stative filter. Testing the raw pattern per sentence
+    // counted "He was tired." as 100% passive even though the count above was 0,
+    // costing clean prose 12 clarity points. A sentence is passive only when it
+    // has at least one match that survives the filter.
+    const isPassive = (match) => !stativeEdAdjectives.has(match[0].replace(/^\S+\s+/u, "").toLocaleLowerCase());
+    const passiveVoice = [...text.matchAll(passiveVoicePattern)].filter(isPassive).length;
+    const passiveVoiceSentences = sentences.filter((sentence) => [...sentence.text.matchAll(passiveVoicePattern)].some(isPassive)).length;
     return {
         words,
         characters: text.length,
@@ -4961,6 +4990,28 @@ function engagementEstimate(text, stats, document = parseDocument(text)) {
     const repetitionPenalty = Math.min(12, stats.repeatedWords.length * 1.5);
     return clamp(54 + directness + Math.min(15, stats.vocabularyDiversity * 24) + sentenceVariety + Math.min(8, questions * 2) + activeSignal - repetitionPenalty);
 }
+/**
+ * Target Flesch bands for the writer's chosen reading level.
+ *
+ * These are guidance bands, not a new score: the existing readability number
+ * stays exactly as it was. A reader-targeted editor lets a writer say who the
+ * draft is for and then tells them whether the text sits in the expected band;
+ * an easier or harder result is information, never a correctness failure.
+ */
+const READING_LEVEL_BANDS = {
+    accessible: { min: 70, max: 100 },
+    default: { min: 60, max: 85 },
+    technical: { min: 30, max: 70 },
+};
+function readingLevelGuidance(level, readability) {
+    if (!level)
+        return null;
+    const band = READING_LEVEL_BANDS[level];
+    if (readability >= band.min && readability <= band.max)
+        return `Within your ${level} reading target (${band.min}-${band.max}).`;
+    const direction = readability < band.min ? "easier than" : "harder than";
+    return `Reading ease is ${direction} your ${level} target (${band.min}-${band.max}).`;
+}
 function scoreWriting(stats, issues, goals, text = "", document) {
     const high = issues.filter((item) => item.severity === "high").length;
     const hasText = stats.words > 0;
@@ -4971,6 +5022,7 @@ function scoreWriting(stats, issues, goals, text = "", document) {
     const conciseness = hasText ? clamp(98 - issuePenalty(issues, ["conciseness", "repetition", "word choice"], 30, stats.words, 30) - (stats.fillerWords / Math.max(1, stats.words)) * 180) : 0;
     const readabilityBase = Number.isFinite(stats.readability) ? stats.readability : (hasText ? 65 : 0);
     const readability = hasText ? clamp(readabilityBase) : 0;
+    const readingGuidance = readingLevelGuidance(goals?.readingLevel, readability);
     const analysedDocument = document ?? parseDocument(text);
     const engagement = engagementEstimate(text, stats, analysedDocument);
     const consistencyCategories = ["consistency", "spelling", "capitalization"];
@@ -4981,7 +5033,11 @@ function scoreWriting(stats, issues, goals, text = "", document) {
         correctness: scoreContribution(correctness, "Based on the rate of grammar, spelling, punctuation, and capitalization findings per 1,000 words, so a long draft is not penalised for being long.", [`${objectiveRate.toFixed(1)} objective findings per 1,000 words`, `${high} high-severity issue${high === 1 ? "" : "s"}`]),
         clarity: scoreContribution(clarity, "Reflects sentence structure, vague wording, passive voice, and sentence length.", [`${stats.longSentences} long sentence${stats.longSentences === 1 ? "" : "s"}`, `${stats.passiveVoicePercentage}% passive-voice estimate`]),
         conciseness: scoreContribution(conciseness, "Reflects filler words, wordiness, redundant phrases, and repetition; document length alone is not penalised.", [`${stats.fillerWords} filler-word finding${stats.fillerWords === 1 ? "" : "s"}`, `${stats.repeatedPhrases.length} repeated phrase pattern${stats.repeatedPhrases.length === 1 ? "" : "s"}`]),
-        readability: scoreContribution(readability, "A transparent Flesch-style estimate, not an objective measure of quality.", [`Average sentence length: ${stats.averageSentenceLength || 0} words`, `Vocabulary diversity: ${Math.round(stats.vocabularyDiversity * 100)}%`]),
+        readability: scoreContribution(readability, "A transparent Flesch-style estimate, not an objective measure of quality. A reading-level goal adds guidance only; it never changes the score.", [
+            ...(readingGuidance ? [readingGuidance] : []),
+            `Average sentence length: ${stats.averageSentenceLength || 0} words`,
+            `Vocabulary diversity: ${Math.round(stats.vocabularyDiversity * 100)}%`,
+        ]),
         engagement: scoreContribution(engagement, "An estimate from whole-document directness, sentence variety, vocabulary variety, questions, and active-voice signals.", [`${Math.round((directWords / Math.max(1, stats.words)) * 100)}% direct-address words`, `${new Set(stats.sentenceLengths).size} sentence-length patterns`]),
         consistency: scoreContribution(consistency, "Reflects dialect, preferred terminology, capitalization, spelling variants, and repeated vocabulary patterns.", [`${stats.repeatedWords.length} repeated vocabulary pattern${stats.repeatedWords.length === 1 ? "" : "s"}`, `${issues.filter((item) => item.category === "consistency").length} terminology finding${issues.filter((item) => item.category === "consistency").length === 1 ? "" : "s"}`]),
         goalAlignment: scoreContribution(goalAlignment, "A best-effort estimate using audience, intent, tone, sentence length, terminology, direct address, and evidence signals; it is not an objective judgement.", [goals ? `${goals.audience} audience` : "No goal selected", goals ? `${goals.intent} intent` : "No intent selected", goals ? `${goals.tone} tone` : "Neutral baseline", `Average sentence: ${stats.averageSentenceLength || 0} words`]),

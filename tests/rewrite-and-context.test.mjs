@@ -21,6 +21,17 @@ test("a rewrite is given whole sentences around the selection, not half ones", (
   assert.equal(contextAfter, third);
 });
 
+test("following-sentence context keeps its closing quote or bracket", () => {
+  const draft = "Rewrite this bit. He replied \"fine.\" The meeting ended.";
+  const end = draft.indexOf(".") + 1;
+  const { contextAfter } = surroundingContext(draft, { start: 0, end });
+  assert.equal(contextAfter, "He replied \"fine.\"", "a half sentence with an unclosed quote would mislead the model");
+
+  const quoted = "Rewrite this bit. She asked 'why?' Then left.";
+  const quotedEnd = quoted.indexOf(".") + 1;
+  assert.equal(surroundingContext(quoted, { start: 0, end: quotedEnd }).contextAfter, "She asked 'why?'");
+});
+
 test("a fragment is never passed off as context", () => {
   // Given "The figure" as preceding context a model will happily write about
   // that fragment. No context is better than misleading context.

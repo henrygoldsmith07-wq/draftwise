@@ -140,6 +140,21 @@ export function resolvePreferredTerminology(
   return { merged, documentFroms };
 }
 
+/**
+ * Identity for a terminology input's local, uncommitted text.
+ *
+ * React remounts the input when this key changes. Include the document as
+ * well as the stored value so two drafts with identical terms cannot share
+ * text that was typed but not committed in the other draft.
+ */
+export function terminologyInputKey(
+  documentId: string,
+  field: "required" | "forbidden" | "swaps",
+  value: unknown,
+): string {
+  return JSON.stringify([documentId, field, value]);
+}
+
 /** Clean an unknown stored value into a term list; untrusted input is dropped. */
 export function cleanTerminologyList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];

@@ -118,6 +118,17 @@ test("the first-run welcome panel offers a blank page and an explicit sample", a
   assert.match(dashboard, /!loading && isFresh/u);
 });
 
+test("first-use and no-results panels stay distinct during search", async () => {
+  const dashboard = await readFile(dashboardUrl, "utf8");
+
+  // A fresh library owns the welcome state only when no search is active.
+  // A search owns the no-results state, including when the library is blank.
+  assert.match(dashboard, /const hasSearch = deferredQuery\.trim\(\)\.length > 0/u);
+  assert.match(dashboard, /!loading && isFresh && !hasSearch/u);
+  assert.match(dashboard, /filtered\.length === 0 && \(!isFresh \|\| hasSearch\)/u);
+  assert.match(dashboard, /<p>\{hasSearch \?/u);
+});
+
 test("the mobile editor never grows taller than the viewport", async () => {
   const css = await readFile(cssUrl, "utf8");
 

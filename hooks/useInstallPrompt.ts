@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 /**
  * Installation and offline readiness.
@@ -45,17 +45,23 @@ function getInstalledOnServer(): boolean {
   return false;
 }
 
+export type InstallOutcome = "accepted" | "dismissed" | "unavailable";
+
 export interface InstallState {
   /** The browser has offered an install and it has not been used yet. */
   canInstall: boolean;
   /** The app is running as an installed app rather than in a browser tab. */
   installed: boolean;
-  /** Ask the browser to install. Resolves to the outcome, or "unavailable". */
-  install: () => Promise<"accepted" | "dismissed" | "unavailable">;
+  /** The browser is showing the prompt or waiting for the writer's choice. */
+  installing: boolean;
+  /** Ask the browser to install. Repeat calls share the active attempt. */
+  install: () => Promise<InstallOutcome>;
 }
 
 export function useInstallPrompt(): InstallState {
   const [event, setEvent] = useState<InstallPromptEvent | null>(null);
+  const [installing, setInstalling] = useState(false);
+  const pendingRef = useRef<Promise<InstallOutcome> | null>(null);
   const installed = useSyncExternalStore(subscribeInstalled, getInstalled, getInstalledOnServer);
 
   useEffect(() => {
@@ -75,17 +81,33 @@ export function useInstallPrompt(): InstallState {
     };
   }, []);
 
-  const install = useCallback(async (): Promise<"accepted" | "dismissed" | "unavailable"> => {
-    if (!event) return "unavailable";
+  const install = useCallback((): Promise<InstallOutcome> => {
+    if (pendingRef.current) return pendingRef.current;
+    if (!event) return Promise.resolve("unavailable");
+    const promptEvent = event;
+    setInstalling(true);
+    let promptResult: Promise<void>;
     try {
-      await event.prompt();
-      const choice = await event.userChoice;
-      if (choice.outcome === "accepted") setEvent(null);
-      return choice.outcome;
+      // Keep the browser call inside the user action, not a deferred task.
+      promptResult = Promise.resolve(promptEvent.prompt());
     } catch {
-      return "unavailable";
+      promptResult = Promise.reject();
     }
+    const pending: Promise<InstallOutcome> = promptResult
+      .then(async (): Promise<InstallOutcome> => {
+        const choice = await promptEvent.userChoice;
+        return choice.outcome;
+      })
+      .catch((): InstallOutcome => "unavailable")
+      .finally(() => {
+        // A BeforeInstallPromptEvent is one-use after either choice.
+        setEvent((current) => (current === promptEvent ? null : current));
+        if (pendingRef.current === pending) pendingRef.current = null;
+        setInstalling(false);
+      });
+    pendingRef.current = pending;
+    return pending;
   }, [event]);
 
-  return { canInstall: Boolean(event), installed, install };
+  return { canInstall: Boolean(event), installed, installing, install };
 }

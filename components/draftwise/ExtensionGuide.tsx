@@ -1,30 +1,62 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Code2, Copy, Laptop, Puzzle, Settings2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { copyTextToClipboard, type ClipboardCopyResult } from "@/lib/clipboard";
 
 /**
  * Where the unpacked extension lives, relative to the project root.
  *
- * The button used to copy the bare string "extension/" with no feedback of any
- * kind, so it looked broken — you clicked it and nothing visibly happened. It
- * now copies the path together with the step it belongs to, and says so.
+ * The button copies the bare string "extension/". Its result stays visible so
+ * a browser that refuses clipboard access still leaves a manual next step.
  */
 const INSTALL_FOLDER = "extension/";
 
+type CopyState = "idle" | "copying" | ClipboardCopyResult;
+
 export function ExtensionGuide({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const [copied, setCopied] = useState(false);
-  const copyFolder = () => {
-    const clipboard = navigator.clipboard;
-    if (!clipboard) return;
-    void clipboard.writeText(INSTALL_FOLDER).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2_000);
-    }).catch(() => {
-      // Clipboard access can be denied by permissions policy. Silence is
-      // correct here — the path is visible in the step below either way.
-    });
+  const [copyState, setCopyState] = useState<CopyState>("idle");
+  const pendingRef = useRef(false);
+  const resetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
+  }, []);
+
+  const copyFailed = copyState === "unavailable" || copyState === "rejected";
+  const copyMessage = copyState === "copying"
+    ? "Copying the install folder…"
+    : copyState === "copied"
+      ? `Copied ${INSTALL_FOLDER}`
+      : copyState === "unavailable"
+        ? `Clipboard copying is unavailable here. Select ${INSTALL_FOLDER} in the install step below and copy it manually.`
+        : copyState === "rejected"
+          ? `Your browser blocked the copy. Select ${INSTALL_FOLDER} in the install step below and copy it manually.`
+          : "";
+
+  const copyFolder = async () => {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+    setCopyState("copying");
+    try {
+      const result = await copyTextToClipboard(INSTALL_FOLDER, navigator.clipboard);
+      setCopyState(result);
+      if (result === "copied") {
+        resetTimerRef.current = window.setTimeout(() => {
+          setCopyState("idle");
+          resetTimerRef.current = null;
+        }, 2_000);
+      }
+    } catch {
+      setCopyState("rejected");
+    } finally {
+      pendingRef.current = false;
+    }
   };
   return (
     <section className="full-view extension-view">
@@ -35,15 +67,23 @@ export function ExtensionGuide({ onOpenSettings }: { onOpenSettings: () => void 
           <h1>Helpful, wherever you write.</h1>
           <p>Bring the same local rules to textareas, inputs, and contenteditable fields across the web. The service worker keeps optional AI requests away from page-facing code.</p>
           <div className="extension-hero-actions">
-            <Button onClick={copyFolder}>
-              {copied ? <Check size={15} /> : <Copy size={15} />}
-              {copied ? "Folder path copied" : "Copy install folder"}
+            <Button onClick={copyFolder} disabled={copyState === "copying"} aria-describedby="extension-copy-status">
+              {copyState === "copied" ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+              {copyState === "copying" ? "Copying…" : copyState === "copied" ? "Folder path copied" : "Copy install folder"}
             </Button>
             <Button variant="outline" onClick={onOpenSettings}><Settings2 size={15} /> Extension settings</Button>
           </div>
-          {/* The confirmation is also announced, since the button label change
-              alone is easy to miss with a screen reader reading the page. */}
-          <p className="sr-only" role="status" aria-live="polite">{copied ? `Copied ${INSTALL_FOLDER}` : ""}</p>
+          {/* Keep the outcome mounted so waiting, success and recovery text are
+              announced without moving focus away from the install action. */}
+          <p
+            id="extension-copy-status"
+            className={`extension-copy-status${copyFailed ? " is-error" : ""}`}
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {copyMessage}
+          </p>
         </div>
         {/* Decorative: a picture of the panel, not the panel. It is hidden from
             assistive technology because it previously exposed a non-functional

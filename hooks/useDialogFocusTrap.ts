@@ -36,11 +36,15 @@ export function useDialogFocusTrap<T extends HTMLElement>(
   const returnRef = useRef(returnFocusRef);
   const initialRef = useRef(initialFocusRef);
 
+  // Mirror the latest inputs without re-arming the trap or recapturing focus.
   useEffect(() => {
-    if (!open) return;
     closeRef.current = onClose;
     returnRef.current = returnFocusRef;
     initialRef.current = initialFocusRef;
+  });
+
+  useEffect(() => {
+    if (!open) return;
     const dialog = dialogRef.current;
     if (!dialog || typeof document === "undefined") return;
     const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;

@@ -1,7 +1,7 @@
 "use client";
 
 import type { ChangeEvent } from "react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   ArrowDown,
   Check,
@@ -27,15 +27,18 @@ import { ReadAloudControls } from "@/components/draftwise/ReadAloudControls";
 import { DocumentOverview, SuppressedFindings } from "@/components/draftwise/DocumentOverview";
 import { RewritePreview } from "@/components/draftwise/RewritePreview";
 import { hasActionableReplacement } from "@/lib/issue-actions";
-import { rewriteActionsFor } from "@/lib/rewrite-actions";
+import { hasCustomRewriteInstruction, rewriteActionsFor } from "@/lib/rewrite-actions";
 import { type CategoryFilter, type SuggestionState, TIER_DESCRIPTIONS, TIER_LABELS, type TierFilter } from "@/lib/suggestions";
 import type { AnalysisResult, Dialect, PrioritisedIssue, StylePreferences, WritingGoals, WritingIssue } from "@/packages/types/src";
-import { formatPreferredReplacements, formatTerminologyList, parsePreferredReplacements, parseTerminologyList } from "@/lib/terminology";
+import { formatPreferredReplacements, formatTerminologyList, parsePreferredReplacements, parseTerminologyList, terminologyInputKey } from "@/lib/terminology";
 import { lengthProgress, lengthProgressLabel } from "@/lib/goal-progress";
 import type { RewritePreviewState } from "@/hooks/useRewrite";
 import { useReadAloud } from "@/hooks/useReadAloud";
+import { readAloudAvailabilityReason } from "@/lib/read-aloud";
 
 interface EditorWorkspaceProps {
+  /** The active document, used to isolate uncommitted field text on switches. */
+  documentId: string;
   draft: string;
   /** True while the document store is still hydrating: the draft on screen is
    * the seed, not the writer's, so the editor must stay read-only. */
@@ -229,11 +232,19 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
   // layer all live in this component: no page-level state is needed, and the
   // text that is spoken cannot drift from the text on screen.
   const readAloud = useReadAloud({ text: props.draft, dialect: props.dialect });
+  const readAloudReasonId = useId();
+  const hasReadAloudText = props.draft.trim().length > 0;
+  const readAloudReason = readAloudAvailabilityReason({
+    supported: readAloud.supported,
+    hasText: hasReadAloudText,
+    loading: props.loading,
+  });
   const scoreMessage = props.analysis.scores.overall >= 90
     ? "Polished draft"
     : props.analysis.scores.overall >= 75
       ? "Strong foundation"
       : "A few useful changes";
+  const customInstructionReady = hasCustomRewriteInstruction(props.customInstruction);
   return (
     <div className={`workspace-grid ${props.focusMode ? "is-focus-mode" : ""}`}>
       {/* Review announcements have one owner: page.tsx renders
@@ -281,21 +292,21 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
           </summary>
           <div className="terminology-fields">
             <TerminologyField
-              key={`required-${(props.goals.requiredTerminology ?? []).join("|")}`}
+              key={terminologyInputKey(props.documentId, "required", props.goals.requiredTerminology ?? [])}
               label="Must use"
               hint="flagged when missing from the draft"
               value={props.goals.requiredTerminology}
               onCommit={(terms) => props.onGoalChange({ requiredTerminology: terms })}
             />
             <TerminologyField
-              key={`forbidden-${(props.goals.forbiddenTerminology ?? []).join("|")}`}
+              key={terminologyInputKey(props.documentId, "forbidden", props.goals.forbiddenTerminology ?? [])}
               label="Avoid"
               hint="flagged on every occurrence"
               value={props.goals.forbiddenTerminology}
               onCommit={(terms) => props.onGoalChange({ forbiddenTerminology: terms })}
             />
             <SwapsField
-              key={`swaps-${Object.entries(props.goals.preferredReplacements ?? {}).map(([from, to]) => `${from}=${to}`).join("|")}`}
+              key={terminologyInputKey(props.documentId, "swaps", props.goals.preferredReplacements ?? {})}
               value={props.goals.preferredReplacements}
               onCommit={(swaps) => props.onGoalChange({ preferredReplacements: swaps })}
             />
@@ -310,8 +321,16 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
               <button key={action.label} onClick={() => props.onRunRewrite(action.label, action.instruction)} type="button">{action.label}</button>
             ))}
             <div className="custom-rewrite">
-              <Input value={props.customInstruction} onChange={(event) => props.onCustomInstructionChange(event.target.value)} placeholder="Custom instruction" aria-label="Custom rewrite instruction" />
-              <button aria-label="Run custom instruction" onClick={() => { if (props.customInstruction.trim()) props.onRunRewrite("Custom rewrite", props.customInstruction); }} type="button"><Zap size={13} /></button>
+              <Input value={props.customInstruction} onChange={(event) => props.onCustomInstructionChange(event.target.value)} placeholder="Custom instruction" aria-label="Custom rewrite instruction" aria-describedby="custom-rewrite-guidance" />
+              <button
+                aria-label="Run custom instruction"
+                aria-describedby="custom-rewrite-guidance"
+                disabled={!customInstructionReady}
+                title={customInstructionReady ? "Run this instruction on the selected text" : "Write an instruction first"}
+                onClick={() => { if (customInstructionReady) props.onRunRewrite("Custom rewrite", props.customInstruction); }}
+                type="button"
+              ><Zap size={13} aria-hidden="true" /></button>
+              <span id="custom-rewrite-guidance" className="sr-only">{customInstructionReady ? "Runs this instruction on the selected text." : "Write an instruction first to enable the run button."}</span>
             </div>
           </div>
         ) : null}
@@ -328,7 +347,7 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
               <span className="toolbar-separator" />
               <button type="button" className="toolbar-text active" onClick={props.onToggleFocusMode} aria-pressed={props.focusMode} aria-label={props.focusMode ? "Exit focus mode" : "Focus mode"}><Focus size={14} aria-hidden="true" /> <span className="sr-only">{props.focusMode ? "Exit focus mode" : "Focus mode"}</span></button>
               <span className="toolbar-separator" />
-              <ReadAloudControls controller={readAloud} hasText={props.draft.trim().length > 0} disabled={props.loading} />
+              <ReadAloudControls controller={readAloud} hasText={hasReadAloudText} disabled={props.loading} availabilityReason={readAloudReason} availabilityReasonId={readAloudReasonId} />
             </div>
             <div className="editor-toolbar-right">
               <span className={`analysis-status ${props.analyzing ? "is-working" : ""}`}>
@@ -341,6 +360,9 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
               <Button variant="ghost" size="icon-xs" aria-label="Open settings" onClick={props.onOpenSettings}><Settings2 size={16} /></Button>
             </div>
           </div>
+          {readAloud.status === "idle" && readAloudReason ? (
+            <p id={readAloudReasonId} className="read-aloud-reason">{readAloudReason}</p>
+          ) : null}
           <div className="editor-scroll-wrap">
             <div ref={registerHighlight} className="editor-highlight-scroll"><HighlightLayer text={props.draft} issues={props.openIssues} activeIssueId={props.activeIssueId} spokenRange={readAloud.range} /></div>
             <textarea ref={registerTextarea} className="editor-input" value={props.draft} onChange={props.onDraftChange} onSelect={props.onSelectionChange} onKeyUp={props.onSelectionChange} onScroll={props.onScroll} spellCheck={false} data-review-guard aria-label="Draft editor" disabled={props.loading} placeholder="Start writing…" />
@@ -429,7 +451,7 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
           </div>
           {props.categoryOptions.length > 0 && (
             <div className="category-filters" role="group" aria-label="Filter suggestions by kind of problem">
-              <button type="button" className={props.categoryFilter === "all" ? "category-filter is-active" : "category-filter"} onClick={() => props.onCategoryFilterChange("all")}>
+              <button type="button" aria-pressed={props.categoryFilter === "all"} className={props.categoryFilter === "all" ? "category-filter is-active" : "category-filter"} onClick={() => props.onCategoryFilterChange("all")}>
                 Every kind
               </button>
               {props.categoryOptions.map((option) => (

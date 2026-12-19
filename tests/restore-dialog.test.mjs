@@ -80,8 +80,11 @@ test("version restore inline confirmation focuses Cancel and closes on Escape", 
   assert.equal((history.match(/<RestoreConfirmActions/gu) ?? []).length, 2);
 
   // One Escape must not dismiss both the inline confirmation and the preview.
-  assert.match(history, /const previewTrapOpen = preview !== null && confirmRestoreId === null;/u);
-  assert.match(history, /useDialogFocusTrap<HTMLDivElement>\(previewTrapOpen, closePreview\)/u);
+  // The containing trap stays armed for Tab, while only the preview's own
+  // confirmation guards the close callback.
+  assert.ok(history.includes("useDialogFocusTrap<HTMLDivElement>(preview !== null, closePreview)"));
+  assert.match(history, /if \(confirmRestoreId !== null && confirmRestoreId === preview\?\.id\) return;/u);
+  assert.doesNotMatch(history, /const previewTrapOpen/u);
 });
 
 test("dashboard delete confirmation keeps keyboard focus safe", async () => {
@@ -110,4 +113,61 @@ test("dashboard delete confirmation keeps keyboard focus safe", async () => {
   assert.match(dashboard, /document\.getElementById\(`delete-trigger-\$\{id\}`\)\?\.focus\(\{ preventScroll: true \}\)/u);
   assert.match(dashboard, /const nextDocument = document\.querySelector/u);
   assert.match(dashboard, /newDocumentRef\.current/u);
+});
+
+test("a rejected backup restore releases busy state and reports the failure", async () => {
+  const settings = await readFile(settingsUrl, "utf8");
+  const marker = '  const confirmRestore = (mode: "replace" | "merge") => {';
+  const start = settings.indexOf(marker);
+  const end = settings.indexOf("\n  };", start + marker.length);
+  assert.ok(start >= 0 && end > start, "the real confirmRestore handler should be readable");
+  // The standalone runner executes the real callback; strip only its local
+  // TypeScript annotation, as the other callback probes in this suite do.
+  const body = settings.slice(start + marker.length, end).replace(/const parts: string\[\] =/u, "const parts =");
+
+  async function run(outcome) {
+    let restoring = false;
+    let pendingBackup = { backup: { documents: [{ id: "incoming" }] }, warnings: [] };
+    let backupMessage = null;
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(String(reason));
+    process.on("unhandledRejection", onUnhandled);
+    const runHandler = new Function(
+      "pendingBackup", "restoring", "onRestoreBackup", "setRestoring", "setPendingBackup", "setBackupMessage", "mode",
+      `"use strict";\n${body}`,
+    );
+    try {
+      runHandler(
+        pendingBackup,
+        restoring,
+        outcome,
+        (value) => { restoring = value; },
+        (value) => { pendingBackup = value; },
+        (value) => { backupMessage = value; },
+        "merge",
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      process.removeListener("unhandledRejection", onUnhandled);
+    }
+    return { restoring, pendingBackup, backupMessage, unhandled };
+  }
+
+  const rejected = await run(() => Promise.reject(new Error("synthetic storage rejection")));
+  assert.equal(rejected.restoring, false, "a rejected request must not leave the buttons busy");
+  assert.equal(rejected.pendingBackup, null, "a rejected request must not leave a disabled confirmation");
+  assert.equal(typeof rejected.backupMessage, "string");
+  assert.match(rejected.backupMessage, /could not be completed/u);
+  assert.deepEqual(rejected.unhandled, [], "the rejection must be handled");
+
+  const handled = await run(() => Promise.resolve({ ok: false, error: "Known storage failure" }));
+  assert.equal(handled.restoring, false);
+  assert.equal(handled.pendingBackup, null);
+  assert.equal(handled.backupMessage, "Known storage failure", "ordinary failures keep their existing message");
+
+  const merged = await run(() => Promise.resolve({ ok: true, merged: { added: 1, skipped: 0, renamed: 0 } }));
+  assert.equal(merged.restoring, false);
+  assert.equal(merged.pendingBackup, null);
+  assert.match(merged.backupMessage, /Merged into your library: 1 added/u, "successful merge feedback is unchanged");
 });

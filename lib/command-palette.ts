@@ -23,6 +23,31 @@ export interface PaletteCommand {
   shortcut?: string;
   /** Disabled commands are hidden entirely, not shown greyed out. */
   enabled?: boolean;
+  /** Whether this action opens another modal after the palette closes. */
+  opensDialog?: boolean;
+}
+
+/**
+ * Dispatch a palette choice without making two modal dialogs fight over focus.
+ * Ordinary actions keep their established run-then-close order. A dialog action
+ * closes first and runs on the next tick, after the page's return-focus timer,
+ * so the next dialog captures the restored opener instead of the disappearing
+ * palette input.
+ */
+export function dispatchPaletteCommand(
+  command: PaletteCommand | undefined,
+  onRun: (id: string) => void,
+  onOpenChange: (open: boolean) => void,
+  schedule: (callback: () => void) => void = (callback) => { setTimeout(callback, 0); },
+): void {
+  if (!command) return;
+  if (command.opensDialog) {
+    onOpenChange(false);
+    schedule(() => onRun(command.id));
+    return;
+  }
+  onRun(command.id);
+  onOpenChange(false);
 }
 
 export interface RankedCommand {

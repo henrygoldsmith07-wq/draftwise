@@ -11,11 +11,14 @@ export function useSelection(text: string) {
   const [storedSelection, setStoredSelection] = useState({ start: 0, end: 0 });
   const selection = useMemo(() => clampSelection(storedSelection, text.length), [storedSelection, text.length]);
 
-  const setSelection = useCallback((next: { start: number; end: number } | ((current: { start: number; end: number }) => { start: number; end: number })) => {
+  // A rewrite can change the draft and selection in the same event. Callers
+  // that know the next text length pass it so the old render cannot clip the
+  // new range; ordinary callers keep the current-text default.
+  const setSelection = useCallback((next: { start: number; end: number } | ((current: { start: number; end: number }) => { start: number; end: number }), targetLength = text.length) => {
     setStoredSelection((current) => {
-      const clamped = clampSelection(current, text.length);
+      const clamped = clampSelection(current, targetLength);
       const value = typeof next === "function" ? next(clamped) : next;
-      return clampSelection(value, text.length);
+      return clampSelection(value, targetLength);
     });
   }, [text.length]);
 

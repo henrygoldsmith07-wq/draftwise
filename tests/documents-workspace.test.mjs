@@ -14,7 +14,7 @@ import {
   MAX_SNAPSHOTS_PER_DOCUMENT,
 } from "../lib/documents.ts";
 import { exportAsMarkdown, exportAsText, importDocument, titleFromFilename } from "../lib/import-export.ts";
-import { rewriteActionsFor, significantRewriteInstruction } from "../lib/rewrite-actions.ts";
+import { hasCustomRewriteInstruction, rewriteActionsFor, significantRewriteInstruction } from "../lib/rewrite-actions.ts";
 import { MAX_TERMS_PER_LIST } from "../lib/terminology.ts";
 
 const goals = (audience, intent = "inform", tone = "professional") => ({ audience, intent, tone });
@@ -292,6 +292,12 @@ test("rewrite actions adapt to audience, intent, and selection size", () => {
 test("significant rewrites ask for meaningful alternatives", () => {
   const instruction = significantRewriteInstruction("Improve clarity while preserving the exact meaning");
   assert.match(instruction, /2 meaningfully different alternatives/u);
+});
+
+test("custom rewrite instructions reject blank and whitespace-only input", () => {
+  assert.equal(hasCustomRewriteInstruction(""), false);
+  assert.equal(hasCustomRewriteInstruction(" \n\t "), false);
+  assert.equal(hasCustomRewriteInstruction("  Make this clearer  "), true);
 });
 
 test("every adaptive action carries a distinct label and an instruction", () => {

@@ -3,6 +3,7 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MAX_FIND_MATCHES } from "@/lib/find-replace";
 
 export interface FindReplaceDialogProps {
   open: boolean;
@@ -17,6 +18,8 @@ export interface FindReplaceDialogProps {
   onOptionChange: (option: "matchCase" | "wholeWord", value: boolean) => void;
   status: string;
   hasMatches: boolean;
+  /** More matches exist beyond the safety cap, so bulk replacement is scoped. */
+  replaceAllCapped: boolean;
   onNext: () => void;
   onPrevious: () => void;
   onReplace: () => void;
@@ -43,11 +46,13 @@ export function FindReplaceDialog({
   onOptionChange,
   status,
   hasMatches,
+  replaceAllCapped,
   onNext,
   onPrevious,
   onReplace,
   onReplaceAll,
 }: FindReplaceDialogProps) {
+  const replaceAllLabel = replaceAllCapped ? `Replace first ${MAX_FIND_MATCHES}` : "Replace all";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg" data-theme={theme}>
@@ -114,12 +119,17 @@ export function FindReplaceDialog({
 
           <p className="find-replace-status" role="status" aria-live="polite">{status}</p>
           <p className="find-replace-hint">Enter finds the next match, Shift + Enter the previous one.</p>
+          {replaceAllCapped ? (
+            <p className="find-replace-hint" id="find-replace-limit">
+              Only the first {MAX_FIND_MATCHES} matches are listed. Narrow Find to replace any others.
+            </p>
+          ) : null}
 
           <div className="find-replace-actions">
             <Button size="sm" variant="outline" onClick={onPrevious} disabled={!hasMatches}>Previous</Button>
             <Button size="sm" variant="outline" onClick={onNext} disabled={!hasMatches}>Next</Button>
             <Button size="sm" onClick={onReplace} disabled={!hasMatches}>Replace</Button>
-            <Button size="sm" onClick={onReplaceAll} disabled={!hasMatches}>Replace all</Button>
+            <Button size="sm" onClick={onReplaceAll} disabled={!hasMatches} aria-describedby={replaceAllCapped ? "find-replace-limit" : undefined}>{replaceAllLabel}</Button>
             <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>Done</Button>
           </div>
         </div>

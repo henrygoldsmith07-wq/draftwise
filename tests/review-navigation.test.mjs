@@ -5,6 +5,8 @@ import {
   issueForReviewAction,
   reviewActionForKey,
   reviewAnnouncement,
+  reviewNoAutomaticChangeAnnouncement,
+  rewriteEscapeAllowed,
   saveKeyAllowed,
   shortcutsKeyAllowed,
   stepReviewIndex,
@@ -155,16 +157,24 @@ test("unrelated keys are ignored", () => {
   assert.equal(reviewActionForKey({ key: "Backspace", ctrlKey: true, target: null }), "dismiss");
 });
 
-test("announcement names the position, the change, and the keys", () => {
+test("announcement names the position, the change, and the modified keys", () => {
   const issue = makeIssue();
   const text = reviewAnnouncement(issue, 2, 8);
   assert.match(text, /3 of 8/u);
   assert.match(text, /Wordy phrase/u);
   assert.match(text, /Suggested: use\./u);
-  // Without the key hints a keyboard user discovers nothing from the
-  // announcement itself.
-  assert.match(text, /Enter to accept/u);
-  assert.match(text, /Backspace to ignore/u);
+  // The handler requires Ctrl/Cmd, so the spoken hints must say so too.
+  assert.match(text, /Control or Command plus Enter to accept/u);
+  assert.match(text, /Control or Command plus Backspace to ignore/u);
+  assert.doesNotMatch(text, /Press Enter to accept/u);
+  assert.doesNotMatch(text, /Press Backspace to ignore/u);
+});
+
+test("the no-change announcement gives the modified dismiss key", () => {
+  const text = reviewNoAutomaticChangeAnnouncement(makeIssue({ replacement: "", title: "Review wording" }));
+  assert.match(text, /Review wording has no automatic change/u);
+  assert.match(text, /Control or Command plus Backspace to ignore it/u);
+  assert.doesNotMatch(text, /Press Backspace to ignore/u);
 });
 
 test("a finding with no automatic change says so instead of implying one", () => {
@@ -313,5 +323,30 @@ test("help shortcut stands down for dialogs and rewrite previews", () => {
   assert.equal(shortcutsKeyAllowed(
     { key: "?", target: insideAlertdialog },
     { dialogOpen: false, rewritePreviewOpen: false },
+  ), false);
+});
+
+test("rewrite preview Escape stands down while any dialog is open", () => {
+  // Ordinary cancellation with no dialog open is unchanged.
+  assert.equal(rewriteEscapeAllowed(
+    { key: "Escape" },
+    { dialogOpen: false, rewritePreviewOpen: true },
+  ), true);
+
+  // A modal owns Escape: the find dialog or conflict recovery closing on the
+  // same keydown must not also cancel the preview behind it.
+  assert.equal(rewriteEscapeAllowed(
+    { key: "Escape" },
+    { dialogOpen: true, rewritePreviewOpen: true },
+  ), false);
+
+  // No preview, nothing to cancel; other keys never cancel the preview.
+  assert.equal(rewriteEscapeAllowed(
+    { key: "Escape" },
+    { dialogOpen: false, rewritePreviewOpen: false },
+  ), false);
+  assert.equal(rewriteEscapeAllowed(
+    { key: "Enter" },
+    { dialogOpen: false, rewritePreviewOpen: true },
   ), false);
 });

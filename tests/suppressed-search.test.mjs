@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { analyzeLocally } from "../packages/grammar/src/index.ts";
+import { SUPPRESSED_LIST_LIMIT, suppressedListWindow } from "../lib/suppressed-list.ts";
 import { buildSuggestionState } from "../lib/suggestions.ts";
 
 // The held-back list is a route into the draft. These tests pin the filtering
@@ -128,4 +130,32 @@ test("unhiding a finding removes it from the searchable held-back set", () => {
   const afterHits = searchSet(baseSet(after.suppressed, null), target.issue.original.trim().slice(0, 4));
   assert.ok(beforeHits.some((entry) => entry.issue.id === target.issue.id), "it should be searchable while held back");
   assert.equal(afterHits.some((entry) => entry.issue.id === target.issue.id), false, "it should not be offered once opened");
+});
+
+test("show more counts only rows that fit before the cap", () => {
+  assert.deepEqual(suppressedListWindow(150, 20), { hasMore: true, atCap: false, showMoreCount: 80 });
+  assert.deepEqual(suppressedListWindow(50, 20), { hasMore: true, atCap: false, showMoreCount: 30 });
+  assert.deepEqual(suppressedListWindow(100, 20), { hasMore: true, atCap: false, showMoreCount: 80 });
+  assert.deepEqual(suppressedListWindow(20, 20), { hasMore: false, atCap: false, showMoreCount: null });
+});
+
+test("the cap has no zero-row show-more action", () => {
+  assert.deepEqual(
+    suppressedListWindow(150, SUPPRESSED_LIST_LIMIT),
+    { hasMore: true, atCap: true, showMoreCount: null },
+  );
+  assert.deepEqual(
+    suppressedListWindow(SUPPRESSED_LIST_LIMIT, SUPPRESSED_LIST_LIMIT),
+    { hasMore: false, atCap: false, showMoreCount: null },
+  );
+});
+
+test("the component offers a focused search action at the cap", async () => {
+  const component = await readFile(
+    new URL("../components/draftwise/DocumentOverview.tsx", import.meta.url), "utf8");
+  assert.ok(component.includes("suppressedListWindow(shown.length, visibleLimit)"));
+  assert.ok(component.includes("listWindow.atCap"));
+  assert.ok(component.includes("Narrow search to see the rest"));
+  assert.ok(component.includes("searchRef.current?.focus()"));
+  assert.ok(!component.includes("Show {Math.min(SUPPRESSED_LIST_LIMIT, shown.length) - visibleLimit} more"));
 });

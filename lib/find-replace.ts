@@ -32,13 +32,14 @@ function isWordCharacter(character: string | undefined): boolean {
   return typeof character === "string" && /[\p{L}\p{N}_]/u.test(character);
 }
 
-/**
- * Every non-overlapping occurrence of `query` in `text`, in document order.
- * An empty query matches nothing — an empty pattern would match at every
- * position and make Replace all write a draft full of replacements.
- */
-export function findMatches(text: string, query: string, options: FindOptions = {}): TextMatch[] {
-  if (!query) return [];
+export interface FindMatchResult {
+  matches: TextMatch[];
+  /** True only when another valid match exists beyond the bounded list. */
+  hasMore: boolean;
+}
+
+function scanMatches(text: string, query: string, options: FindOptions): FindMatchResult {
+  if (!query) return { matches: [], hasMore: false };
   const source = query.replace(REGEX_SPECIALS, "\\$&");
   const pattern = new RegExp(source, options.matchCase ? "gu" : "giu");
   const matches: TextMatch[] = [];
@@ -47,10 +48,28 @@ export function findMatches(text: string, query: string, options: FindOptions = 
     const end = start + found[0].length;
     if (options.wholeWord
       && (isWordCharacter(text[start - 1]) || isWordCharacter(text[end]))) continue;
+    if (matches.length >= MAX_FIND_MATCHES) return { matches, hasMore: true };
     matches.push({ start, end });
-    if (matches.length >= MAX_FIND_MATCHES) break;
   }
-  return matches;
+  return { matches, hasMore: false };
+}
+
+/**
+ * Every non-overlapping occurrence of `query` in `text`, in document order.
+ * An empty query matches nothing — an empty pattern would match at every
+ * position and make Replace all write a draft full of replacements.
+ */
+export function findMatches(text: string, query: string, options: FindOptions = {}): TextMatch[] {
+  return scanMatches(text, query, options).matches;
+}
+
+/**
+ * Return the bounded list and whether another valid match exists beyond it.
+ * Looking for one extra valid match distinguishes exactly 1,000 from 1,001
+ * without weakening the list bound or changing the offsets already found.
+ */
+export function findMatchesWithOverflow(text: string, query: string, options: FindOptions = {}): FindMatchResult {
+  return scanMatches(text, query, options);
 }
 
 /** Replace one match, leaving every other character untouched. */
@@ -111,18 +130,36 @@ export function clampMatchIndex(index: number, total: number): number {
 
 /**
  * "3 of 12" / "No matches" / what to do while the Find field is still empty.
- * The plus is honest about the bounded list. An empty query is not
+ * The plus is used only for a real overflow. The default keeps older
+ * bounded-list callers conservative; the app passes the scan's actual hasMore
+ * value so exactly 1,000 is not described as 1,000+. An empty query is not
  * "No matches": nothing has been searched yet, so the status names the next
  * action instead of reporting a result that does not exist. The query uses
  * the same emptiness test as findMatches, so a whitespace query stays a real
  * search and keeps its match count.
  */
-export function findStatus(matches: TextMatch[], index: number, query: string): string {
+export function findStatus(
+  matches: TextMatch[],
+  index: number,
+  query: string,
+  hasMore = matches.length >= MAX_FIND_MATCHES,
+): string {
   if (!query) return "Type a word or phrase to search this draft.";
   if (matches.length === 0) return "No matches";
-  const capped = matches.length >= MAX_FIND_MATCHES ? `${MAX_FIND_MATCHES}+` : String(matches.length);
+  const total = hasMore ? `${MAX_FIND_MATCHES}+` : String(matches.length);
   // The index can be stale (see clampMatchIndex): never announce a position
   // outside the list, such as "0 of 3" or "7 of 3".
   const current = clampMatchIndex(index, matches.length);
-  return `${current + 1} of ${capped}`;
+  return `${current + 1} of ${total}`;
+}
+
+/**
+ * Describe the bounded bulk action without claiming that unlisted matches were
+ * changed. The match list is capped to keep large drafts responsive, so the
+ * dialog scopes its button and this announcement to the rows actually shown.
+ */
+export function replaceAllAnnouncement(count: number, capped: boolean): string {
+  const noun = count === 1 ? "match" : "matches";
+  if (capped) return `Replaced the first ${count} ${noun}. Narrow Find to replace any others.`;
+  return `Replaced ${count} ${noun}.`;
 }

@@ -27,11 +27,22 @@ const REASON_LABELS: Record<DocumentSnapshot["reason"], string> = {
   import: "Imported",
 };
 
+function versionLabel(snapshot: DocumentSnapshot) {
+  return `${REASON_LABELS[snapshot.reason]} from ${formatTimestamp(snapshot.createdAt)}`;
+}
+
+function focusRestoreTrigger(returnFocusId: string) {
+  requestAnimationFrame(() => {
+    document.getElementById(returnFocusId)?.focus({ preventScroll: true });
+  });
+}
+
 /**
  * Focus handling for the inline "Confirm restore / Cancel" pair. It is not a
- * modal dialog, so it does not take over the page's Tab key — but a destructive
- * confirmation still must not open with the restore button focused. Focus goes
- * to Cancel, Escape cancels, and focus returns to whatever was there before.
+ * modal dialog, so it does not take over the page's Tab key. A destructive
+ * confirmation must not open with the restore button focused. Focus goes to
+ * Cancel and Escape cancels. The cancel handler separately returns focus to
+ * the re-rendered trigger because the original button unmounts while confirming.
  */
 function useRestoreConfirmFocus(onCancel: () => void) {
   const cancelRef = useRef<HTMLButtonElement | null>(null);
@@ -90,6 +101,10 @@ export function VersionHistoryView({ document: document, onBack, onRestore, onDu
   // answers the question the writer opened the preview to ask; two full columns
   // of near-identical prose make them do the comparison by eye.
   const [comparison, setComparison] = useState<"changes" | "side-by-side">("changes");
+  const cancelRestore = (returnFocusId: string) => {
+    setConfirmRestoreId(null);
+    focusRestoreTrigger(returnFocusId);
+  };
   const snapshots = [...document.snapshots].reverse();
   const preview = snapshots.find((snapshot) => snapshot.id === previewId) ?? null;
   // Computed inline rather than memoised: it only runs while a preview is open,
@@ -97,15 +112,14 @@ export function VersionHistoryView({ document: document, onBack, onRestore, onDu
   // `preserve-manual-memoization` rule rejects the object-derived dependency.
   const diff = preview ? diffText(preview.text, document.draft) : null;
   // The preview is a real dialog: it traps Tab, closes on Escape, and hands
-  // focus back to the Preview button it opened from. The close callback is
-  // stable so opening the dialog arms the trap once instead of re-arming it
-  // on every render and yanking focus back to the start.
-  const closePreview = useCallback(() => setPreviewId(null), []);
-  // While an inline restore confirmation is open inside the preview, its own
-  // focus/Escape handling owns the keyboard; leaving the preview trap armed
-  // would let one Escape close both the confirmation and the preview.
-  const previewTrapOpen = preview !== null && confirmRestoreId === null;
-  const previewDialogRef = useDialogFocusTrap<HTMLDivElement>(previewTrapOpen, closePreview);
+  // focus back to the Preview button it opened from. Its own inline restore
+  // confirmation guards only Escape's close action; the trap stays armed so
+  // Tab cannot leave the dialog and the opener is captured only once.
+  const closePreview = useCallback(() => {
+    if (confirmRestoreId !== null && confirmRestoreId === preview?.id) return;
+    setPreviewId(null);
+  }, [confirmRestoreId, preview?.id]);
+  const previewDialogRef = useDialogFocusTrap<HTMLDivElement>(preview !== null, closePreview);
 
   return <section className="full-view">
     <div className="full-view-heading">
@@ -140,24 +154,24 @@ export function VersionHistoryView({ document: document, onBack, onRestore, onDu
             <span className="history-entry-excerpt">{excerptOf(snapshot.text)}</span>
           </div>
           <div className="history-entry-actions">
-            <Button size="sm" variant="ghost" onClick={() => setPreviewId(previewId === snapshot.id ? null : snapshot.id)}>{previewId === snapshot.id ? "Hide preview" : "Preview"}</Button>
+            <Button size="sm" variant="ghost" aria-label={`${previewId === snapshot.id ? "Hide preview" : "Preview"} ${versionLabel(snapshot)}`} aria-expanded={previewId === snapshot.id} aria-controls={previewId === snapshot.id ? "version-preview-dialog" : undefined} onClick={() => setPreviewId(previewId === snapshot.id ? null : snapshot.id)}>{previewId === snapshot.id ? "Hide preview" : "Preview"}</Button>
             {confirmRestoreId === snapshot.id ? (
               <RestoreConfirmActions
                 label="Confirm restore"
                 onConfirm={() => { onRestore(snapshot); setConfirmRestoreId(null); }}
-                onCancel={() => setConfirmRestoreId(null)}
+                onCancel={() => cancelRestore(`restore-trigger-${snapshot.id}`)}
               />
             ) : (
-              <Button size="sm" variant="ghost" onClick={() => setConfirmRestoreId(snapshot.id)}><RotateCcw size={13} /> Restore</Button>
+              <Button id={`restore-trigger-${snapshot.id}`} size="sm" variant="ghost" aria-label={`Restore ${versionLabel(snapshot)}`} onClick={() => setConfirmRestoreId(snapshot.id)}><RotateCcw size={13} /> Restore</Button>
             )}
-            <Button size="sm" variant="ghost" onClick={() => onDuplicateSnapshot(snapshot)}><Copy size={13} /> Save as new</Button>
+            <Button size="sm" variant="ghost" aria-label={`Save as new: ${versionLabel(snapshot)}`} onClick={() => onDuplicateSnapshot(snapshot)}><Copy size={13} /> Save as new</Button>
           </div>
         </article>
       ))}
     </div>
 
     {preview ? (
-      <div ref={previewDialogRef} className="history-preview" role="dialog" tabIndex={-1} aria-label="Version preview">
+      <div ref={previewDialogRef} id="version-preview-dialog" className="history-preview" role="dialog" tabIndex={-1} aria-label="Version preview">
         <div className="history-preview-header">
           <strong>{REASON_LABELS[preview.reason]} · {formatTimestamp(preview.createdAt)}</strong>
           <button type="button" aria-label="Close preview" onClick={() => setPreviewId(null)}><X size={15} /></button>
@@ -209,10 +223,10 @@ export function VersionHistoryView({ document: document, onBack, onRestore, onDu
             <RestoreConfirmActions
               label="Confirm restore this version"
               onConfirm={() => { onRestore(preview); setConfirmRestoreId(null); setPreviewId(null); }}
-              onCancel={() => setConfirmRestoreId(null)}
+              onCancel={() => cancelRestore("restore-preview-trigger")}
             />
           ) : (
-            <Button size="sm" variant="outline" onClick={() => setConfirmRestoreId(preview.id)}><RotateCcw size={13} /> Restore this version</Button>
+            <Button id="restore-preview-trigger" size="sm" variant="outline" onClick={() => setConfirmRestoreId(preview.id)}><RotateCcw size={13} /> Restore this version</Button>
           )}
           <Button size="sm" variant="ghost" onClick={() => { onDuplicateSnapshot(preview); setPreviewId(null); }}><Copy size={13} /> Save as new document</Button>
         </div>

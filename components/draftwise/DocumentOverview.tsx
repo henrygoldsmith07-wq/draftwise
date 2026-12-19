@@ -6,19 +6,7 @@ import { useDialogFocusTrap } from "@/hooks/useDialogFocusTrap";
 import { buildDocumentOutline, summariseDocument } from "@/packages/grammar/src";
 import { SUPPRESSION_REASONS, describeSuppression } from "@/packages/grammar/src/prioritise.ts";
 import type { SuggestionReport, SuppressedFinding, WritingGoals, WritingIssue, WritingStats, StylePreferences } from "@/packages/types/src";
-
-/**
- * How many held-back findings to list before asking the writer to filter. The
- * list is a route into the draft, not the review list itself, so it stays
- * bounded no matter how long the document is.
- */
-const SUPPRESSED_PREVIEW_LIMIT = 20;
-
-/** Upper bound on what "Show more" can reveal before it re-prompts to filter. */
-const SUPPRESSED_LIST_LIMIT = 100;
-
-/** Only show the search input once there are enough findings to warrant one. */
-const SEARCH_THRESHOLD = 8;
+import { SUPPRESSED_LIST_LIMIT, SUPPRESSED_PREVIEW_LIMIT, shouldShowSuppressedSearch, suppressedListWindow } from "@/lib/suppressed-list";
 
 /**
  * Bulk dismissal is only worth offering above this many findings: below it,
@@ -150,6 +138,29 @@ export function SuppressedFindings({ suppressed, report, onSelectIssue, onDismis
   const [query, setQuery] = useState("");
   const [visibleLimit, setVisibleLimit] = useState(SUPPRESSED_PREVIEW_LIMIT);
   const [batchConfirm, setBatchConfirm] = useState(false);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const toggleRef = useRef<HTMLButtonElement | null>(null);
+  const clearSuppressedSearch = () => {
+    setQuery("");
+    requestAnimationFrame(() => {
+      const target = searchRef.current ?? toggleRef.current;
+      target?.focus({ preventScroll: true });
+    });
+  };
+  // Clearing the reason filter unmounts the "Clear filter" button itself, so
+  // without an explicit target focus falls to the page body. Return focus to
+  // the reason button that was active (it remains mounted, now unpressed), or
+  // to the held-back toggle when that reason no longer has a button.
+  const clearReasonFilter = () => {
+    const cleared = reasonFilter;
+    setReasonFilter(null);
+    requestAnimationFrame(() => {
+      const target = cleared
+        ? document.getElementById(`reason-filter-${cleared}`) ?? toggleRef.current
+        : toggleRef.current;
+      target?.focus({ preventScroll: true });
+    });
+  };
   // The bulk-dismiss confirmation is an alertdialog: it needs the same trap
   // as the version preview, plus an explicit focus target. The trigger button
   // unmounts while the confirmation is showing, so the "previously focused"
@@ -196,9 +207,25 @@ export function SuppressedFindings({ suppressed, report, onSelectIssue, onDismis
         || (issue.explanation ?? "").toLocaleLowerCase().includes(needle);
     });
 
+  const listWindow = suppressedListWindow(shown.length, visibleLimit);
+
+  // Confirming can remove the trigger and even the whole section when the
+  // filtered set was small. Name the next logical focus target explicitly.
+  const confirmBatchDismiss = () => {
+    const issues = shown.map((entry) => entry.issue);
+    onDismissMany?.(issues);
+    setBatchConfirm(false);
+    requestAnimationFrame(() => {
+      const target = batchTriggerRef.current
+        ?? toggleRef.current
+        ?? document.getElementById("main-content");
+      target?.focus({ preventScroll: true });
+    });
+  };
+
   return (
     <div className="suppressed-findings">
-      <button type="button" className="suppressed-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+      <button ref={toggleRef} type="button" className="suppressed-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <EyeOff size={13} aria-hidden="true" />
         {report.suppressedCount} finding{report.suppressedCount === 1 ? "" : "s"} held back
         <ChevronDown size={13} className={open ? "is-open" : ""} aria-hidden="true" />
@@ -210,6 +237,7 @@ export function SuppressedFindings({ suppressed, report, onSelectIssue, onDismis
             {reasons.map(([reason, entries]) => (
               <button
                 key={reason}
+                id={`reason-filter-${reason}`}
                 type="button"
                 className={reasonFilter === reason ? "is-active" : ""}
                 aria-pressed={reasonFilter === reason}
@@ -220,17 +248,18 @@ export function SuppressedFindings({ suppressed, report, onSelectIssue, onDismis
               </button>
             ))}
             {reasonFilter ? (
-              <button type="button" className="suppressed-reasons-clear" onClick={() => setReasonFilter(null)}>
+              <button type="button" className="suppressed-reasons-clear" onClick={clearReasonFilter}>
                 Clear filter
               </button>
             ) : null}
           </div>
-          {/* Shown once there is anything worth searching: a 4-finding list does
-              not need a search box, and an empty one should not invite typing. */}
-          {base.length > SEARCH_THRESHOLD ? (
+          {/* A small base does not need a new search box, but an active query
+              must stay visible so the writer can clear it after filtering. */}
+          {shouldShowSuppressedSearch(base.length, query) ? (
             <label className="suppressed-search">
               <Search size={12} aria-hidden="true" />
               <input
+                ref={searchRef}
                 type="text"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -238,7 +267,7 @@ export function SuppressedFindings({ suppressed, report, onSelectIssue, onDismis
                 aria-label="Search held-back findings"
               />
               {query ? (
-                <button type="button" aria-label="Clear search" onClick={() => setQuery("")}>
+                <button type="button" aria-label="Clear search" onClick={clearSuppressedSearch}>
                   <X size={12} aria-hidden="true" />
                 </button>
               ) : null}
@@ -282,7 +311,7 @@ export function SuppressedFindings({ suppressed, report, onSelectIssue, onDismis
                   This also tells Draftwise to show you less of this kind of note.
                 </p>
                 <div className="suppressed-batch-actions">
-                  <button type="button" className="suppressed-batch-yes" onClick={() => { onDismissMany(shown.map((entry) => entry.issue)); setBatchConfirm(false); }}>
+                  <button type="button" className="suppressed-batch-yes" onClick={confirmBatchDismiss}>
                     Dismiss all {shown.length}
                   </button>
                   <button type="button" ref={keepRef} onClick={() => setBatchConfirm(false)}>Keep them</button>
@@ -295,16 +324,30 @@ export function SuppressedFindings({ suppressed, report, onSelectIssue, onDismis
               </button>
             )
           ) : null}
-          {shown.length > visibleLimit ? (
+          {listWindow.hasMore ? (
             <>
-              <p className="suppressed-more">
+              <p className="suppressed-more" role="status" aria-live="polite">
                 Showing {visibleLimit} of {shown.length}
                 {needle ? " matches" : " held back"}.{" "}
-                {needle ? "Narrow the search to see the rest." : "Search or filter by a reason to narrow the list."}
+                {listWindow.atCap
+                  ? `The list is capped at ${SUPPRESSED_LIST_LIMIT}. ${needle ? "Narrow the search" : "Search or filter by a reason"} to see the rest.`
+                  : needle
+                    ? "Narrow the search to see the rest."
+                    : "Search or filter by a reason to narrow the list."}
               </p>
-              <button type="button" className="suppressed-show-all" onClick={() => setVisibleLimit(SUPPRESSED_LIST_LIMIT)}>
-                Show {Math.min(SUPPRESSED_LIST_LIMIT, shown.length) - visibleLimit} more
-              </button>
+              {listWindow.atCap ? (
+                <button
+                  type="button"
+                  className="suppressed-show-all"
+                  onClick={() => { searchRef.current?.focus(); }}
+                >
+                  Narrow search to see the rest
+                </button>
+              ) : listWindow.showMoreCount !== null ? (
+                <button type="button" className="suppressed-show-all" onClick={() => setVisibleLimit(SUPPRESSED_LIST_LIMIT)}>
+                  Show {listWindow.showMoreCount} more
+                </button>
+              ) : null}
             </>
           ) : null}
           <small>These are real findings. They are hidden to keep the list reviewable, not because they do not matter.</small>

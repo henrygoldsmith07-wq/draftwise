@@ -1,8 +1,10 @@
 "use client";
 
+import { useId } from "react";
 import { Headphones, Pause, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ReadAloudController } from "@/hooks/useReadAloud";
+import { readAloudAvailabilityReason } from "@/lib/read-aloud";
 
 /**
  * The editor's read-aloud control.
@@ -13,27 +15,30 @@ import type { ReadAloudController } from "@/hooks/useReadAloud";
  * keyboard writer who triggers this needs the state in the accessibility tree
  * rather than only in the pixels.
  *
- * A browser with no speech engine gets a disabled control that says why. The
- * alternative — a button that looks live and does nothing — is the failure mode
- * this whole product is against.
+ * A browser with no speech engine gets a disabled control and a visible reason
+ * from the editor. The alternative, a button that looks live and does nothing,
+ * is the failure mode this whole product is against.
  */
-export function ReadAloudControls({ controller, hasText, disabled }: {
+export function ReadAloudControls({ controller, hasText, disabled, availabilityReason, availabilityReasonId }: {
   controller: ReadAloudController;
   hasText: boolean;
   disabled?: boolean;
+  /** The editor renders this below its fixed toolbar; standalone callers retain the local fallback. */
+  availabilityReason?: string | null;
+  availabilityReasonId?: string;
 }) {
   const { supported, status, position, total } = controller;
-  const unavailable = !supported
-    ? "This browser cannot read text aloud: it has no speech voices installed."
-    : !hasText
-      ? "Write something first, then listen to it."
-      : undefined;
+  const generatedReasonId = useId();
+  const unavailable = availabilityReason === undefined
+    ? readAloudAvailabilityReason({ supported, hasText, loading: Boolean(disabled) })
+    : availabilityReason;
+  const reasonId = availabilityReasonId ?? generatedReasonId;
   // "Reading 0 of 9" between the click and the engine's first sound is a lie the
   // writer can see; while the engine spins up, say what is actually happening.
   const progress = status === "idle"
     ? ""
     : position === 0
-      ? "Preparing…"
+      ? (status === "paused" ? "Paused before reading" : "Preparing…")
       : `${status === "paused" ? "Paused" : "Reading"} ${position} of ${total}`;
 
   return (
@@ -42,18 +47,17 @@ export function ReadAloudControls({ controller, hasText, disabled }: {
         // The accessible name starts with the visible word on purpose: axe's
         // label-content-name-mismatch requires the name to contain the button's
         // visible text, and "Listen" alone does not say what will be read.
-        // A disabled button does not show its own title tooltip in most
-        // browsers, so mirror the reason onto the wrapper as well: hovering the
-        // dead button now reveals why it cannot be used. Keep the button's own
-        // title too (tests and assistive tech still read it) — the wrapper is
-        // what makes the explanation discoverable to a mouse user.
-        <span title={unavailable}>
+        // Keep the existing title for pointer users, but do not rely on it:
+        // the editor renders the same reason below the toolbar and this
+        // description points to it. Standalone callers get a hidden fallback.
+        <span title={unavailable ?? undefined}>
           <Button
             className="read-aloud-start"
             variant="ghost"
             size="sm"
             disabled={disabled || Boolean(unavailable)}
-            title={unavailable}
+            title={unavailable ?? undefined}
+            aria-describedby={unavailable ? reasonId : undefined}
             aria-label="Listen to the draft"
             onClick={controller.start}
           >
@@ -77,6 +81,9 @@ export function ReadAloudControls({ controller, hasText, disabled }: {
           <span className="read-aloud-status" aria-hidden="true">{progress}</span>
         </>
       )}
+      {status === "idle" && availabilityReasonId === undefined && unavailable ? (
+        <span id={reasonId} className="sr-only">{unavailable}</span>
+      ) : null}
       {/* The visual label and the announcement differ on purpose: a screen
           reader user should hear "Reading 2 of 9" once, when it changes, not
           have the toolbar re-announce on every segment. */}

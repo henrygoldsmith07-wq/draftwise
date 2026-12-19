@@ -122,3 +122,40 @@ test("omitting the argument behaves exactly as before", () => {
   assert.equal(withNone.displayed.length, withEmpty.displayed.length);
   assert.equal(withNone.report.suppressedCount, withEmpty.report.suppressedCount);
 });
+
+test("opening a low-confidence style finding restores only that finding", () => {
+  // Synthetic provider-shaped issues exercise the same state path as the UI;
+  // this does not claim that the local rules naturally emit this confidence.
+  const text = "This is very important. This is very clear.";
+  const first = {
+    id: "style-low-first",
+    ruleId: "style-cliche-very",
+    start: text.indexOf("very"),
+    end: text.indexOf("very") + 4,
+    original: "very",
+    replacement: "",
+    category: "tone",
+    severity: "low",
+    confidence: 0.5,
+    title: "Intensifier",
+    explanation: "Consider a precise adjective.",
+    source: "ai",
+  };
+  const secondStart = text.indexOf("very", first.end + 1);
+  const second = { ...first, id: "style-low-second", start: secondStart, end: secondStart + 4 };
+  const issues = [first, second];
+  const before = buildSuggestionState({ issues, goals, style, dismissedKeys: [], text });
+
+  assert.equal(before.displayed.length, 0);
+  assert.deepEqual(before.suppressed.map((entry) => entry.reason), ["low-confidence-style", "low-confidence-style"]);
+
+  const after = buildSuggestionState({ issues, goals, style, dismissedKeys: [], text, unhiddenIssueIds: [first.id] });
+  const restored = after.displayed.find((issue) => issue.id === first.id);
+  assert.ok(restored, "the explicitly opened finding should be displayed");
+  assert.equal(restored.tier, "optional");
+  assert.equal(restored.kind, "style");
+  assert.equal(typeof restored.rank, "number");
+  assert.ok(restored.context?.includes("important"), "the restored finding carries its passage");
+  assert.equal(after.suppressed.some((entry) => entry.issue.id === first.id), false);
+  assert.ok(after.suppressed.some((entry) => entry.issue.id === second.id && entry.reason === "low-confidence-style"), "the other finding stays held back");
+});

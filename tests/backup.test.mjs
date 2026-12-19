@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   BACKUP_KIND,
@@ -401,4 +402,67 @@ test("exportedAt is truncated so the restore confirmation cannot render a giant 
   assert.equal(result.ok, true);
   assert.equal(result.backup.exportedAt.length, MAX_EXPORTED_AT_CHARS);
   assert.equal(result.backup.exportedAt, "2".repeat(MAX_EXPORTED_AT_CHARS));
+});
+
+test("merge restore preserves the current rewrite preview on success and failure", async () => {
+  const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  const match = page.match(/const restoreBackup = useCallback\(async \(backup: RestorableBackup, mode: "replace" \| "merge"\) => \{([\s\S]*?)\n  \}, \[[^\]]*\]\);/u);
+  assert.ok(match, "the real restoreBackup callback is available");
+  // Execute the real routing logic without TypeScript-only type assertions.
+  const body = match[1].replace(/\s+as const\b/gu, "");
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const run = new AsyncFunction(
+    "cancelRewrite", "documents", "activityStore", "window", "setWorkspace", "saveNow", "backup", "mode",
+    `"use strict";\n${body}`,
+  );
+
+  async function execute(mode, options = {}) {
+    const transitions = [];
+    const documents = {
+      async mergeAll() {
+        transitions.push("mergeAll");
+        return options.mergeResult ?? { ok: true, merged: { added: 1, skipped: 0, renamed: 0 } };
+      },
+      async flush() {
+        transitions.push("flush");
+        return options.flushResult ?? true;
+      },
+      async replaceAll() {
+        transitions.push("replaceAll");
+        return options.replaceResult ?? { ok: true };
+      },
+    };
+    const backup = {
+      documents: [{ id: "incoming", draft: "Incoming wording" }],
+      workspace: { activeDocumentId: "doc-a" },
+      activity: { version: 1, days: [] },
+    };
+    const result = await run(
+      () => transitions.push("cancelRewrite"),
+      documents,
+      { replace: () => transitions.push("activityReplace") },
+      { localStorage: {}, location: { reload: () => transitions.push("reload") } },
+      () => transitions.push("setWorkspace"),
+      () => ({ ok: true }),
+      backup,
+      mode,
+    );
+    return { result, transitions };
+  }
+
+  const success = await execute("merge");
+  assert.equal(success.result.ok, true);
+  assert.deepEqual(success.transitions, ["mergeAll", "flush"]);
+
+  const rejected = await execute("merge", { mergeResult: { ok: false, error: "Merge failed." } });
+  assert.equal(rejected.result.ok, false);
+  assert.deepEqual(rejected.transitions, ["mergeAll"]);
+
+  const flushFailure = await execute("merge", { flushResult: false });
+  assert.equal(flushFailure.result.ok, false);
+  assert.deepEqual(flushFailure.transitions, ["mergeAll", "flush"]);
+
+  const replaceFailure = await execute("replace", { replaceResult: { ok: false, error: "Replace failed." } });
+  assert.equal(replaceFailure.result.ok, false);
+  assert.deepEqual(replaceFailure.transitions, ["cancelRewrite", "replaceAll"]);
 });

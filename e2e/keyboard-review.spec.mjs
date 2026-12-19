@@ -48,9 +48,10 @@ test("ctrl+arrow moves the review cursor through suggestions", async ({ page }) 
   // semantic contract; the .sr-only one is pinned to aria-atomic too so it
   // cannot also match the separate, empty view-status div on the page.
   await expect(page.locator("[role=\"status\"][aria-atomic=\"true\"]")).toContainText(/of \d+/u);
-  await expect(page.locator("[role=\"status\"][aria-atomic=\"true\"]")).toContainText(/Enter to accept/u);
+  await expect(page.locator("[role=\"status\"][aria-atomic=\"true\"]")).toContainText(/Control or Command plus Enter to accept/u);
   await expect(page.locator("div[role=\"status\"][aria-atomic=\"true\"].sr-only")).toContainText(/of \d+/u);
-  await expect(page.locator("div[role=\"status\"][aria-atomic=\"true\"].sr-only")).toContainText(/Enter to accept/u);
+  await expect(page.locator("div[role=\"status\"][aria-atomic=\"true\"].sr-only")).toContainText(/Control or Command plus Enter to accept/u);
+  await expect(page.locator("div[role=\"status\"][aria-atomic=\"true\"].sr-only")).toContainText(/Control or Command plus Backspace to ignore/u);
 
   await page.keyboard.press("Control+ArrowDown");
   await expect(cards.nth(1)).toHaveClass(/is-active/);

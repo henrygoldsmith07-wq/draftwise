@@ -22,6 +22,22 @@ export interface SpeechSegment {
 }
 
 /**
+ * Explain why Listen is unavailable without relying on a tooltip.
+ * Loading wins because it is temporary; the other reasons preserve the
+ * existing unsupported-then-empty priority.
+ */
+export function readAloudAvailabilityReason({ supported, hasText, loading }: {
+  supported: boolean;
+  hasText: boolean;
+  loading: boolean;
+}): string | null {
+  if (loading) return "The editor is still loading. Listen will be available when your draft is ready.";
+  if (!supported) return "This browser cannot read text aloud: it has no speech voices installed.";
+  if (!hasText) return "Write something first, then listen to it.";
+  return null;
+}
+
+/**
  * Longest span handed to one utterance.
  *
  * Chrome silently truncates an utterance after roughly fifteen seconds of

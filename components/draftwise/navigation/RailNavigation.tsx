@@ -36,6 +36,7 @@ export function RailNavigation({
           onClick={() => onViewChange("home")} 
           type="button" 
           aria-label="Documents"
+          aria-current={currentView === "home" ? "page" : undefined}
         >
           <FileText size={18} aria-hidden="true" />
           <span>Documents</span>
@@ -46,6 +47,7 @@ export function RailNavigation({
           onClick={() => onViewChange("write")} 
           type="button" 
           aria-label="Write"
+          aria-current={currentView === "write" ? "page" : undefined}
         >
           <PenLine size={18} aria-hidden="true" />
           <span>Write</span>
@@ -56,6 +58,7 @@ export function RailNavigation({
           onClick={() => onViewChange("insights")} 
           type="button" 
           aria-label={showInsightsNew ? "Insights new" : "Insights"}
+          aria-current={currentView === "insights" ? "page" : undefined}
         >
           <BarChart3 size={18} aria-hidden="true" />
           <span>Insights</span>
@@ -67,6 +70,7 @@ export function RailNavigation({
           onClick={() => onViewChange("extension")} 
           type="button" 
           aria-label={showExtensionNew ? "Extension new" : "Extension"}
+          aria-current={currentView === "extension" ? "page" : undefined}
         >
           <Puzzle size={18} aria-hidden="true" />
           <span>Extension</span>

@@ -20,6 +20,8 @@ export interface RewritePreviewState extends RewriteResult {
   goals: WritingGoals;
   style: StylePreferences;
   aiEnabled: boolean;
+  /** The document that requested this preview, preventing cross-document applies. */
+  documentId: string;
   /** Kept so a retry re-sends the same surrounding context as the first attempt. */
   draft?: string;
   /**
@@ -29,6 +31,12 @@ export interface RewritePreviewState extends RewriteResult {
   suggested?: string;
   loading?: boolean;
   failed?: boolean;
+  /**
+   * Set when the draft changed after this preview was requested, so applying at
+   * the stored offsets is paused. The writer's wording stays visible and
+   * copyable instead of being discarded with the preview.
+   */
+  staleMessage?: string;
 }
 
 /**
@@ -51,6 +59,7 @@ export function useRewrite() {
     style: StylePreferences;
     settings: ProviderSettings;
     aiEnabled: boolean;
+    documentId: string;
     /** The whole draft, used only to give the rewrite its surrounding sentences. */
     draft?: string;
   }) => {
@@ -67,6 +76,7 @@ export function useRewrite() {
       goals: args.goals,
       style: args.style,
       aiEnabled: args.aiEnabled,
+      documentId: args.documentId,
       draft: args.draft,
     };
     setPreview({ ...base, replacement: "", explanation: "", source: "local", loading: true });
@@ -77,7 +87,7 @@ export function useRewrite() {
       const context = args.draft ? surroundingContext(args.draft, args.selection) : {};
       const result = await rewriteWithProvider({ text: args.text, instruction: args.instruction, goals: args.goals, preferences: args.style, ...context }, provider, controller.signal);
       if (controller.signal.aborted || currentRun !== runId.current) return;
-      setPreview({ ...base, ...result, suggested: result.replacement });
+      setPreview({ ...base, ...result, documentId: base.documentId, suggested: result.replacement });
     } catch (reason: unknown) {
       if (controller.signal.aborted || currentRun !== runId.current) return;
       setPreview({ ...base, replacement: "", explanation: reason instanceof ProviderError ? reason.message : "Rewrite failed. Nothing was changed.", source: "local", failed: true });
@@ -117,7 +127,7 @@ export function useRewrite() {
     setPreview((current) => {
       if (!current || current.loading || current.failed) return current;
       if (value.trim() === "" || value === current.original) {
-        return { ...current, replacement: value, failed: true, explanation: NOTHING_TO_APPLY };
+        return { ...current, replacement: value, explanation: NOTHING_TO_APPLY };
       }
       return { ...current, replacement: value, failed: false, explanation: current.explanation === NOTHING_TO_APPLY ? "" : current.explanation };
     });
@@ -131,11 +141,28 @@ export function useRewrite() {
     });
   }, []);
 
+  /**
+   * Pause applying when the draft moved on after the preview was requested.
+   *
+   * Applying at the stored offsets could corrupt the writer's text, so the
+   * apply is refused — but refusing silently used to cancel the whole preview,
+   * discarding wording the writer edited by hand with no explanation, which
+   * reads as a broken button. Keeping the preview open with the reason
+   * preserves their wording: they can copy it out, then cancel and rewrite the
+   * current text.
+   */
+  const markStale = useCallback((message: string) => {
+    setPreview((current) => {
+      if (!current || current.loading || current.failed || current.staleMessage) return current;
+      return { ...current, staleMessage: message };
+    });
+  }, []);
+
   useEffect(() => () => {
     runId.current += 1;
     abort.current?.abort();
     abort.current = null;
   }, []);
 
-  return { preview, run, cancel, selectAlternative, editReplacement, resetReplacement };
+  return { preview, run, cancel, selectAlternative, editReplacement, resetReplacement, markStale };
 }

@@ -143,6 +143,8 @@ export class DocumentLifecycle {
    */
   private latest = new Map<string, StoredDocument>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** Flush batches currently waiting on storage, including page-exit writes. */
+  private activeFlushes = 0;
   private loadPromise: Promise<void> | null = null;
   /** Observers notified after a document is successfully persisted, for cross-tab broadcast. */
   private writeListeners = new Set<(document: StoredDocument) => void>();
@@ -198,6 +200,19 @@ export class DocumentLifecycle {
     for (const listener of this.listeners) listener();
   }
 
+  /** Keep the label honest while work is queued, running, or retrying. */
+  private updateSaveStatus(failed?: boolean) {
+    const hasPendingWork = this.pending.size > 0 || this.pendingDeletions.size > 0;
+    // An unrelated successful operation must not erase an error that still
+    // has work waiting. Explicit flush results pass true or false themselves.
+    const saveStatus: DocumentSaveStatus = (failed ?? (this.state.saveStatus === "error" && hasPendingWork))
+      ? "error"
+      : this.activeFlushes > 0 || hasPendingWork
+        ? "saving"
+        : "saved";
+    this.setState({ saveStatus, storageMode: readStorageMode(this.backend) });
+  }
+
   private findById(id: string) {
     return this.state.documents.find((document) => document.id === id) ?? null;
   }
@@ -251,8 +266,10 @@ export class DocumentLifecycle {
           // Storage refused the seed write (quota, private mode). The editor
           // still gets a real document; the failure is reported via saveStatus
           // and the write stays queued for retry.
-          this.setState({ documents: [initial], activeId: initial.id, hydrated: true, saveStatus: "error" });
           this.queueWrite(initial);
+          // queueWrite marks the retry as saving; the failed seed write must
+          // remain an error until a later flush actually succeeds.
+          this.setState({ documents: [initial], activeId: initial.id, hydrated: true, saveStatus: "error" });
           await this.retryDeletionsAfterLoad();
           return;
         }
@@ -285,6 +302,9 @@ export class DocumentLifecycle {
   private queueWrite(document: StoredDocument) {
     this.pending.set(document.id, document);
     this.latest.set(document.id, document);
+    // The debounce is still unsaved work. Do not leave a previous "saved"
+    // label visible during the 500 ms wait or after a review-metadata write.
+    if (this.state.saveStatus !== "saving") this.setState({ saveStatus: "saving" });
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.flush(), 500);
   }
@@ -302,37 +322,52 @@ export class DocumentLifecycle {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    this.activeFlushes += 1;
     this.setState({ saveStatus: "saving" });
     let failed = false;
-    for (const document of batch) {
-      try {
-        await this.backend.put(document);
-        this.announceWrite(document);
-      } catch {
-        failed = true;
-        // Both guards are needed. HEAD's check avoids overwriting a newer edit
-        // queued while this write was in flight; the backend's `latest` map
-        // additionally rejects a stale rejection after that newer edit was
-        // already written. Re-queue only when both conditions still hold.
-        if (!this.pending.has(document.id) && this.latest.get(document.id) === document) {
-          this.pending.set(document.id, document);
+    try {
+      for (const document of batch) {
+        try {
+          await this.backend.put(document);
+          this.announceWrite(document);
+        } catch {
+          failed = true;
+          // Both guards are needed. HEAD's check avoids overwriting a newer edit
+          // queued while this write was in flight; the backend's `latest` map
+          // additionally rejects a stale rejection after that newer edit was
+          // already written. Re-queue only when both conditions still hold.
+          if (!this.pending.has(document.id) && this.latest.get(document.id) === document) {
+            this.pending.set(document.id, document);
+          }
         }
       }
+      // Retry failed deletions on the same save pathway. A still-failing delete
+      // keeps the flush honest (false + saveStatus error) and stays queued.
+      const deletionResult = await this.retryDeletions();
+      if (!deletionResult.ok) failed = true;
+    } finally {
+      this.activeFlushes -= 1;
+      // A newer edit may have arrived while this batch was in flight. Pending
+      // work keeps the label at "saving" instead of letting this older batch
+      // declare the newer edit saved.
+      this.updateSaveStatus(failed);
     }
-    // Retry failed deletions on the same save pathway. A still-failing delete
-    // keeps the flush honest (false + saveStatus error) and stays queued.
-    const deletionResult = await this.retryDeletions();
-    if (!deletionResult.ok) failed = true;
-    // A fallback demotion happens inside put(); refresh the reported tier so
-    // the UI never claims IndexedDB durability the app no longer has.
-    const storageMode = readStorageMode(this.backend);
-    this.setState({ saveStatus: failed ? "error" : "saved", storageMode });
     return !failed;
   }
 
   /** Best-effort synchronous flush for page exit; a rejected write stays queued. */
   flushSync() {
-    for (const document of [...this.pending.values()]) {
+    const batch = [...this.pending.values()];
+    this.pending.clear();
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (batch.length === 0) return;
+    this.activeFlushes += 1;
+    this.setState({ saveStatus: "saving" });
+    let failed = false;
+    const writes = batch.map(async (document) => {
       const requeue = () => {
         // Keep a newer queued edit if one arrived mid-write, and reject a
         // stale rejection once a newer object for this id has been produced.
@@ -343,16 +378,19 @@ export class DocumentLifecycle {
       try {
         // put() is async: without a rejection handler a failed exit write
         // silently drops the queued copy, and the next exit finds nothing.
-        void this.backend.put(document).then(() => this.announceWrite(document)).catch(requeue);
+        await this.backend.put(document);
+        this.announceWrite(document);
       } catch {
+        failed = true;
         requeue();
       }
-    }
-    this.pending.clear();
-    if (this.timer !== null) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
+    });
+    // The exit handler cannot await this work, but the status still settles
+    // when the real writes settle, including a rejection that stays retryable.
+    void Promise.all(writes).then(() => {
+      this.activeFlushes -= 1;
+      this.updateSaveStatus(failed);
+    });
   }
 
   hasPendingWrites() {
@@ -587,6 +625,8 @@ export class DocumentLifecycle {
       () => {
         this.pendingDeletions.delete(id);
         writePersistedDeletions(this.pendingDeletions);
+        // Cancelling a queued write must not leave a permanent "saving" label.
+        this.updateSaveStatus();
         return { ok: true as const };
       },
       (error: unknown) => {
@@ -594,7 +634,7 @@ export class DocumentLifecycle {
         // path back to a truthful state, across reloads as well as saves.
         this.pendingDeletions.add(id);
         writePersistedDeletions(this.pendingDeletions);
-        this.setState({ saveStatus: "error" });
+        this.updateSaveStatus(true);
         return { ok: false as const, error: error instanceof Error ? error.message : "Could not delete the document from local storage." };
       },
     );
@@ -624,7 +664,12 @@ export class DocumentLifecycle {
       }
     }
     writePersistedDeletions(this.pendingDeletions);
-    return firstError ? { ok: false as const, error: firstError } : { ok: true as const };
+    if (firstError) {
+      this.updateSaveStatus(true);
+      return { ok: false as const, error: firstError };
+    }
+    this.updateSaveStatus();
+    return { ok: true as const };
   }
 
   /** Used by load(): a still-failing deletion reports the error, others clear it. */
@@ -801,7 +846,10 @@ export class DocumentLifecycle {
     }
     // Imports join the front of the in-memory list; the dashboard sorts by
     // updatedAt anyway, so this only affects un-sorted consumers.
-    this.setState({ documents: [...additions, ...this.state.documents], saveStatus: failed ? "error" : "saved" });
+    this.setState({ documents: [...additions, ...this.state.documents] });
+    // An additive merge must not hide an older edit that is still queued.
+    if (failed) this.updateSaveStatus(true);
+    else this.updateSaveStatus();
     if (failed) return { ok: false as const, error: "Some imported documents could not be saved. They stay queued — retry the merge." };
     return { ok: true as const, merged };
   }

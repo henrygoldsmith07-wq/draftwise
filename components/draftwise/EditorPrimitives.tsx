@@ -102,6 +102,24 @@ function rankingSummary(issue: PrioritisedIssue) {
   return parts;
 }
 
+function GroupApplyAction({ groupActions }: { groupActions: SuggestionGroupActions }) {
+  if (!groupActions.safeToApplyAll) {
+    return <div className="suggestion-group-review"><strong>Review one by one</strong><small>No single replacement is safe for every occurrence, so review each one.</small></div>;
+  }
+  return <button type="button" onClick={groupActions.onApplyAll} title={`Replace all ${groupActions.count} occurrences`}>Replace all {groupActions.count}</button>;
+}
+
+function SuggestionAcceptAction({ issue, onAccept }: {
+  issue: PrioritisedIssue;
+  onAccept: () => void;
+}) {
+  const canAccept = Boolean(issue.replacement && issue.replacement !== issue.original);
+  if (!canAccept) {
+    return <span className="suggestion-review-action">No automatic change; review the wording.</span>;
+  }
+  return <Button size="sm" onClick={onAccept}><Check size={14} aria-hidden="true" /> Accept</Button>;
+}
+
 export function SuggestionCard({ issue, active, onSelect, onAccept, onDismiss, onAddToDictionary, controls, groupActions, goals, style }: {
   issue: PrioritisedIssue;
   active: boolean;
@@ -124,8 +142,8 @@ export function SuggestionCard({ issue, active, onSelect, onAccept, onDismiss, o
     <div className="suggestion-replacement"><span className="suggestion-original">{issue.original}</span>{issue.replacement && issue.replacement !== issue.original ? <><ArrowDown size={14} aria-hidden="true" /><span className="suggestion-new">{issue.replacement}</span></> : <span className="suggestion-review">Review wording</span>}</div>
     <p className="suggestion-action"><strong>Do this:</strong> {explanation.action}</p>
     {ranking.length ? <p className="suggestion-ranking">{ranking.join(" · ")}</p> : null}
-    <div className="suggestion-actions"><Button size="sm" onClick={onAccept} disabled={!issue.replacement || issue.replacement === issue.original}><Check size={14} aria-hidden="true" /> Accept</Button><Button size="sm" variant="ghost" onClick={onDismiss}><X size={14} aria-hidden="true" /> Ignore this</Button>{onAddToDictionary && issue.category === "spelling" ? <Button size="sm" variant="ghost" onClick={onAddToDictionary}>Add word</Button> : null}</div>
-    {groupActions && groupActions.count > 1 ? <div className="suggestion-group-actions"><span>{groupActions.label}</span><button type="button" onClick={groupActions.onApplyAll} disabled={!groupActions.safeToApplyAll} title={groupActions.safeToApplyAll ? `Replace all ${groupActions.count} occurrences` : "Meaning can differ by context, so this pattern is reviewed one at a time"}>{groupActions.safeToApplyAll ? `Replace all ${groupActions.count}` : "Review one by one"}</button><button type="button" onClick={groupActions.onDismissAll}>Dismiss all {groupActions.count}</button></div> : null}
+    <div className="suggestion-actions"><SuggestionAcceptAction issue={issue} onAccept={onAccept} /><Button size="sm" variant="ghost" onClick={onDismiss}><X size={14} aria-hidden="true" /> Ignore this</Button>{onAddToDictionary && issue.category === "spelling" ? <Button size="sm" variant="ghost" onClick={onAddToDictionary}>Add word</Button> : null}</div>
+    {groupActions && groupActions.count > 1 ? <div className="suggestion-group-actions"><span>{groupActions.label}</span><GroupApplyAction groupActions={groupActions} /><button type="button" onClick={groupActions.onDismissAll}>Dismiss all {groupActions.count}</button></div> : null}
     {controls ? <div className="suggestion-controls"><span>Suggestion type</span><button type="button" onClick={controls.onReduceRule}>Show fewer</button><button type="button" onClick={controls.onTurnOffRule}>Turn off</button></div> : null}
   </article>;
 }

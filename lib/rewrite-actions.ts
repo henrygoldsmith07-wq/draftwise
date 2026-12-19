@@ -87,3 +87,8 @@ export const SIGNIFICANT_REWRITE_ALTERNATIVES = 2;
 export function significantRewriteInstruction(instruction: string) {
   return `${instruction}. Return ${SIGNIFICANT_REWRITE_ALTERNATIVES} meaningfully different alternatives in addition to your best version.`;
 }
+
+/** A custom rewrite needs actual instruction text, not just whitespace. */
+export function hasCustomRewriteInstruction(instruction: string) {
+  return instruction.trim().length > 0;
+}

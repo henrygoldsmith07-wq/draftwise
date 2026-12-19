@@ -227,10 +227,46 @@ export function saveKeyAllowed(
   return Boolean(event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s";
 }
 
+export interface RewriteEscapeContext {
+  /** A modal dialog owns the Escape key while it is open. */
+  dialogOpen: boolean;
+  /** A rewrite preview keeps its own dismissal key. */
+  rewritePreviewOpen: boolean;
+}
+
+/**
+ * Whether Escape may cancel the rewrite preview.
+ *
+ * The preview's Escape is a window-level binding. The dialogs are Radix modals
+ * that close on the same Escape keydown at the document level without stopping
+ * its propagation, so an unguarded branch dismissed two layers at once: with
+ * the find dialog or conflict recovery open over a rewrite preview, one Escape
+ * closed the dialog AND cancelled the preview, discarding the writer's edited
+ * replacement text. Per the W3C APG modal-dialog pattern, windows under a
+ * modal are inert and Escape closes the dialog, so the preview keeps the key
+ * only when no dialog is open. Ordinary preview cancellation is unchanged.
+ */
+export function rewriteEscapeAllowed(
+  event: { key: string },
+  context: RewriteEscapeContext,
+): boolean {
+  if (!context.rewritePreviewOpen || context.dialogOpen) return false;
+  return event.key === "Escape";
+}
+
 /** The finding a review action applies to, or null when there is nothing to do. */
 export function issueForReviewAction(issues: WritingIssue[], index: number): WritingIssue | null {
   if (index < 0 || index >= issues.length) return null;
   return issues[index] ?? null;
+}
+
+const REVIEW_ACCEPT_HINT = "Control or Command plus Enter";
+const REVIEW_DISMISS_HINT = "Control or Command plus Backspace";
+
+/** The live-region message when the current finding has no safe replacement. */
+export function reviewNoAutomaticChangeAnnouncement(issue: WritingIssue): string {
+  const what = issue.title?.trim() || issue.category || "Suggestion";
+  return `${what} has no automatic change. Press ${REVIEW_DISMISS_HINT} to ignore it.`;
 }
 
 /**
@@ -239,7 +275,8 @@ export function issueForReviewAction(issues: WritingIssue[], index: number): Wri
  * Keyboard users get no visual hover state, so the announcement is the only
  * confirmation that the cursor moved and what it landed on. It names the
  * position ("3 of 12") so the writer knows how much review remains, and states
- * whether the change is mechanical or a judgement call.
+ * whether the change is mechanical or a judgement call. The key hints include
+ * the same Ctrl/Cmd modifier required by reviewActionForKey.
  */
 export function reviewAnnouncement(issue: WritingIssue, position: number, total: number): string {
   const where = total > 1 ? `${position + 1} of ${total}. ` : "";
@@ -247,6 +284,6 @@ export function reviewAnnouncement(issue: WritingIssue, position: number, total:
   const change = issue.replacement && issue.replacement !== issue.original
     ? ` Suggested: ${issue.replacement}.`
     : " No automatic change; review the wording.";
-  const keys = " Press Enter to accept, Backspace to ignore.";
+  const keys = ` Press ${REVIEW_ACCEPT_HINT} to accept, ${REVIEW_DISMISS_HINT} to ignore.`;
   return `${where}${what}.${change}${keys}`;
 }

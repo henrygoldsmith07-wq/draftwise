@@ -254,3 +254,39 @@ test("the export menu follows the menu-button keyboard and labelling pattern", a
   assert.match(dashboard, /trigger\?\.focus\(\)/u,
     "choosing an export returns focus to its trigger");
 });
+
+test("rewrite alternatives expose and show the active choice", async () => {
+  const preview = await readFile(
+    new URL("../components/draftwise/RewritePreview.tsx", import.meta.url), "utf8");
+  const css = await readFile(cssUrl, "utf8");
+  const alternatives = preview.match(/preview\.alternatives\.map\([\s\S]*?<\/button>/u);
+  assert.ok(alternatives, "rewrite alternatives should render as buttons");
+  const pressed = alternatives[0].match(/aria-pressed=\{([^}]+)\}/u);
+  assert.ok(pressed, "each alternative should expose its pressed state");
+  const isPressed = new Function("preview", "alternative", `return (${pressed[1]});`);
+  assert.equal(isPressed({ replacement: "Use this wording." }, "Use this wording."), true);
+  assert.equal(isPressed({ replacement: "Writer's edit." }, "Use this wording."), false,
+    "a hand edit must not leave the old alternative marked as selected");
+  assert.match(css, /\.rewrite-alternatives button\[aria-pressed="true"\]/u,
+    "the active alternative should also have a visible selected style");
+});
+
+test("the section rail exposes the current view to assistive technology", async () => {
+  const rail = await readFile(
+    new URL("../components/draftwise/navigation/RailNavigation.tsx", import.meta.url), "utf8");
+  const bindings = [...rail.matchAll(
+    /aria-current=\{currentView === "(home|write|insights|extension)" \? "page" : undefined\}/gu,
+  )];
+  assert.deepEqual(bindings.map((match) => match[1]).sort(),
+    ["extension", "home", "insights", "write"],
+    "each section button should expose its own current-view binding");
+
+  for (const match of bindings) {
+    const currentView = match[1];
+    const expression = match[0].slice(match[0].indexOf("{") + 1, -1);
+    const valueFor = new Function("currentView", `return (${expression});`);
+    assert.equal(valueFor(currentView), "page");
+    assert.equal(valueFor("history"), undefined,
+      "a view without a rail button must not mark another section current");
+  }
+});

@@ -4500,7 +4500,10 @@ function prioritiseSuggestions(issues, options = {}) {
             continue;
         }
         const impact = issueImpact(issue, kind, document);
-        if (kind !== "objective" && issue.confidence < LOW_CONFIDENCE_STYLE_THRESHOLD && impact < 0.5) {
+        if (!alwaysShown.has(issue.id)
+            && kind !== "objective"
+            && issue.confidence < LOW_CONFIDENCE_STYLE_THRESHOLD
+            && impact < 0.5) {
             suppressed.push({ issue, reason: "low-confidence-style" });
             continue;
         }

@@ -212,6 +212,44 @@ test("version history: checkpoint, edit, preview, restore keeps both versions", 
   await expect(editor(page)).toHaveValue("Version one content.");
 });
 
+test("version preview nested restore confirmation keeps keyboard focus contained", async ({ page }) => {
+  await editor(page).fill("Version one content.");
+  await titleInput(page).fill("Keyboard versioned");
+  await page.keyboard.press("Control+s");
+  await page.waitForTimeout(700);
+  await editor(page).fill("Version two content, revised.");
+
+  await page.getByRole("button", { name: "Documents" }).click({ force: true });
+  await waitForAppReady(page);
+  await page.getByRole("button", { name: /Version history for Keyboard versioned/u }).click();
+  await waitForAppReady(page);
+
+  const previewTrigger = page.getByRole("button", { name: /^Preview Checkpoint from /u }).first();
+  await previewTrigger.click();
+  const dialog = page.getByRole("dialog", { name: "Version preview" });
+  await expect(dialog).toBeVisible();
+  await page.getByRole("button", { name: "Restore this version", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+
+  // Cancel is followed by Save as new document. One more Tab must wrap to the
+  // dialog's Close button rather than escaping into the page behind it.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Save as new document", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Close preview", exact: true })).toBeFocused();
+  await expect(dialog).toBeVisible();
+
+  // The first Escape cancels only the inline confirmation. The second closes
+  // the preview and returns to the same Preview button that opened it.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm restore this version", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Restore this version", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(previewTrigger).toBeFocused();
+});
+
 test("delete: deleting a document never resurrects it after reload", async ({ page }) => {
   await editor(page).fill("Doomed content here.");
   await titleInput(page).fill("Doomed");

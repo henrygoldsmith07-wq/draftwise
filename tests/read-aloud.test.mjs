@@ -171,3 +171,140 @@ test("a stale queued callback still cannot start speech on its own", async () =>
   assert.ok(speak, "speakFrom callback should exist");
   assert.match(speak[1], /if \(!engine \|\| run !== runRef\.current\) return;/u, "the run token gates every utterance");
 });
+
+test("browser cancellation resets the current run without touching a newer one", async () => {
+  const source = await hookSource();
+  const match = source.match(/utterance\.onerror = \(event\) => \{([\s\S]*?)\n      \};/u);
+  assert.ok(match, "the real utterance error handler should be readable");
+
+  function run(error, eventRun = 4, currentRun = 4) {
+    const state = { status: "speaking", range: { start: 0, end: 12 }, message: "Reading 1 of 1" };
+    const transitions = [];
+    const runRef = { current: currentRun };
+    const reset = (announcement) => {
+      runRef.current += 1;
+      state.status = "idle";
+      state.range = null;
+      state.message = announcement;
+      transitions.push(["reset", announcement]);
+    };
+    const setMessage = (message) => {
+      state.message = message;
+      transitions.push(["message", message]);
+    };
+    const handler = new Function(
+      "event", "run", "runRef", "reset", "setMessage",
+      `"use strict";\n${match[1]}`,
+    );
+    handler({ error }, eventRun, runRef, reset, setMessage);
+    return { state, transitions };
+  }
+
+  for (const error of ["canceled", "interrupted"]) {
+    const result = run(error);
+    assert.equal(result.state.status, "idle", `${error} must leave the reading state`);
+    assert.equal(result.state.range, null, `${error} must clear the spoken highlight`);
+    assert.equal(result.state.message, "Reading stopped by the browser.");
+  }
+  assert.deepEqual(run("canceled", 3, 4).transitions, [], "a stale event must not reset a newer run");
+  assert.deepEqual(run("synthesis-failed").transitions, [
+    ["reset", ""],
+    ["message", "Your browser could not read this draft aloud."],
+  ], "genuine speech failures keep their existing feedback");
+});
+
+test("pause during startup cancels the deferred utterance and resume restarts it", async () => {
+  const source = await hookSource();
+  const body = (name) => {
+    const match = source.match(new RegExp(`const ${name} = useCallback\\(\\(\\) => \\{([\\s\\S]*?)\\n  \\}, \\[`, "u"));
+    assert.ok(match, `${name} callback should be readable`);
+    return match[1];
+  };
+  const events = [];
+  const timers = new Map();
+  let nextTimer = 0;
+  const state = { status: "idle", position: 0, total: 0, range: null, message: "" };
+  const runRef = { current: 0 };
+  const startTimerRef = { current: null };
+  const positionRef = { current: 0 };
+  const segmentsRef = { current: [] };
+  const spokenTextRef = { current: null };
+  const windowObject = {
+    speechSynthesis: {
+      pause: () => events.push(["engine.pause"]),
+      resume: () => events.push(["engine.resume"]),
+      cancel: () => events.push(["engine.cancel"]),
+    },
+    setTimeout: (callback) => {
+      const id = ++nextTimer;
+      timers.set(id, callback);
+      return id;
+    },
+    clearTimeout: (id) => timers.delete(id),
+  };
+  const scope = {
+    window: windowObject,
+    text: "First passage.",
+    speechSegments: () => [{ spoken: "First passage.", start: 0, end: 15 }],
+    runRef,
+    startTimerRef,
+    positionRef,
+    segmentsRef,
+    spokenTextRef,
+    setTotal: (value) => { state.total = value; },
+    setPosition: (value) => { state.position = value; },
+    setRange: (value) => { state.range = value; },
+    setStatus: (value) => { state.status = value; },
+    setMessage: (value) => { state.message = value; },
+    cancelEngine: () => windowObject.speechSynthesis.cancel(),
+    clearPendingStart: () => {
+      if (startTimerRef.current === null) return;
+      windowObject.clearTimeout(startTimerRef.current);
+      startTimerRef.current = null;
+    },
+    speakFrom: (index, run) => {
+      if (run === runRef.current) events.push(["speakFrom", index, run]);
+    },
+  };
+  const execute = (name) => new Function("scope", `with (scope) { ${body(name)} }`)(scope);
+  const flush = () => {
+    const pending = [...timers.values()];
+    timers.clear();
+    pending.forEach((callback) => callback());
+  };
+  const count = (name) => events.filter((event) => event[0] === name).length;
+
+  execute("start");
+  const firstRun = runRef.current;
+  execute("pause");
+  assert.equal(timers.size, 0, "Pause clears the deferred first utterance");
+  assert.notEqual(runRef.current, firstRun, "Pause invalidates a callback that may already be dispatched");
+  flush();
+  assert.equal(count("speakFrom"), 0, "no speech starts after startup Pause");
+  assert.equal(state.status, "paused");
+  assert.equal(state.message, "Reading paused.");
+  assert.equal(state.range, null);
+
+  execute("resume");
+  assert.equal(timers.size, 1, "Resume queues a fresh first utterance");
+  flush();
+  assert.equal(count("speakFrom"), 1, "the retained draft starts exactly once");
+  assert.equal(state.status, "speaking");
+
+  // Once an utterance has started, the existing native engine controls remain.
+  positionRef.current = 1;
+  state.position = 1;
+  const cancelsBeforeActivePause = count("engine.cancel");
+  execute("pause");
+  execute("resume");
+  assert.equal(count("engine.pause"), 1);
+  assert.equal(count("engine.resume"), 1);
+  assert.equal(count("engine.cancel"), cancelsBeforeActivePause, "active playback is not cancelled");
+  assert.equal(count("speakFrom"), 1, "active pause/resume does not restart the segment");
+
+  const controls = await readFile(new URL("../components/draftwise/ReadAloudControls.tsx", import.meta.url), "utf8");
+  const progress = controls.match(/const progress = ([\s\S]*?);\r?\n\r?\n  return \(/u);
+  assert.ok(progress, "the real progress label should be readable");
+  const label = new Function("status", "position", "total", `return (${progress[1]});`)("paused", 0, 2);
+  assert.equal(label, "Paused before reading", "startup Pause is not mislabeled as Preparing");
+});

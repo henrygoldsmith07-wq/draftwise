@@ -16,14 +16,16 @@ import { ClearDataDialog as ClearDataDialogComponent } from "@/components/draftw
 import { ConflictRecoveryDialog } from "@/components/draftwise/dialogs/ConflictRecoveryDialog";
 import { FindReplaceDialog } from "@/components/draftwise/dialogs/FindReplaceDialog";
 import { CommandPalette } from "@/components/draftwise/dialogs/CommandPalette";
-import type { ConflictRecord } from "@/lib/conflict-recovery";
+import type { ConflictMode, ConflictRecord } from "@/lib/conflict-recovery";
 import { paletteKeyAllowed, type PaletteCommand } from "@/lib/command-palette";
 import {
   clampMatchIndex,
   findMatches,
+  findMatchesWithOverflow,
   findStatus,
   matchIndexFromCaret,
   replaceAll as replaceAllMatches,
+  replaceAllAnnouncement,
   replaceOne,
   stepMatchIndex,
   type FindOptions,
@@ -38,9 +40,9 @@ import { PageLayout } from "@/components/draftwise/PageLayout";
 import { RailNavigation } from "@/components/draftwise/navigation/RailNavigation";
 import { TopBar } from "@/components/draftwise/topbar/TopBar";
 import { applyIssueReplacements, getIssueDismissalKey, getOpenIssues } from "@/lib/issue-actions";
-import { canApplyRewritePreview } from "@/lib/rewrite-retry";
+import { canApplyRewritePreview, canCopyRewritePreview, canRetryRewritePreview, rewritePreviewForDocument, rewritePreviewForDraft, STALE_REWRITE_MESSAGE } from "@/lib/rewrite-retry";
 import { buildSuggestionState, filterByCategory, filterByTier, filterableCategories, ruleFamily, sortForReview, type CategoryFilter, type TierFilter } from "@/lib/suggestions";
-import { acceptAllKeyAllowed, issueForReviewAction, reviewActionForKey, reviewAnnouncement as reviewAnnouncementFor, saveKeyAllowed, shortcutsKeyAllowed, stepReviewIndex } from "@/lib/review-navigation";
+import { acceptAllKeyAllowed, issueForReviewAction, reviewActionForKey, reviewAnnouncement as reviewAnnouncementFor, reviewNoAutomaticChangeAnnouncement, rewriteEscapeAllowed, saveKeyAllowed, shortcutsKeyAllowed, stepReviewIndex } from "@/lib/review-navigation";
 import { clearAllLocalData } from "@/lib/clear-local-data";
 import { recordAcceptance, recordDismissal, recordRuleControl } from "@/lib/writing-profile";
 import { rewriteActionsFor, significantRewriteInstruction } from "@/lib/rewrite-actions";
@@ -60,6 +62,7 @@ import { THEME_COLORS } from "@/lib/theme-colors";
 import { createRewriteRetryArgs, useRewrite } from "@/hooks/useRewrite";
 import { useSelection } from "@/hooks/useSelection";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useInstallPrompt } from "@/hooks/useInstallPrompt";
 import { noteServiceWorkerUnavailable, registerServiceWorker, shouldRegisterServiceWorker } from "@/lib/service-worker";
 import { getAiReviewStatus, type Dialect, type PrioritisedIssue, type ProviderSettings, type StylePreferences, type WritingGoals, type WritingIssue } from "@/packages/types/src";
 import { DEFAULT_WORKSPACE } from "@/packages/types/src";
@@ -84,6 +87,10 @@ export default function Home() {
   // to be the seed, so first run opened the editor cursor-deep in foreign text
   // presented as the writer's own draft. The sample still exists as an
   // explicit action (loadSampleDocument); it is never persisted uninvited.
+  // Own the one-time browser install event for the whole app lifetime.
+  // Settings is presence-mounted only while open, so its section cannot
+  // capture an event that arrives before the writer opens Settings.
+  const installPrompt = useInstallPrompt();
   const documents = useDocuments({ title: "Untitled draft", draft: "" }, hydrated, workspace.activeDocumentId);
   const draftText = documents.active?.draft ?? "";
   const draftTitle = documents.active?.title ?? "Untitled draft";
@@ -283,15 +290,20 @@ export default function Home() {
       }, 0);
     }
   }, []);
-  const findMatchesList = useMemo(
-    () => (findOpen ? findMatches(draftText, findQuery, findOptions) : []),
+  const findMatchResult = useMemo(
+    () => (findOpen ? findMatchesWithOverflow(draftText, findQuery, findOptions) : { matches: [], hasMore: false }),
     [draftText, findQuery, findOptions, findOpen],
   );
+  const findMatchesList = findMatchResult.matches;
+  const findHasMoreMatches = findMatchResult.hasMore;
   // The stored index can go stale: a step with no matches parks it at -1, and
   // a cross-tab adoption or a restore can shrink the list under the open
   // dialog. Derive the usable index so the status never reads "0 of 3" or
   // "7 of 3" and Replace always acts on the match actually shown.
   const activeFindIndex = clampMatchIndex(findIndex, findMatchesList.length);
+  // The list is deliberately bounded for large drafts. Only a real match beyond
+  // that bound scopes the bulk action; exactly 1,000 matches is still "all".
+  const findReplaceAllCapped = findHasMoreMatches;
   // Unresolved cross-tab conflicts open as soon as they are known, including
   // on a fresh load. Dismissal is keyed by document and detection time, so a
   // dismissed conflict stays dismissed until a newer one is detected, while a
@@ -308,7 +320,13 @@ export default function Home() {
   const [importError, setImportError] = useState<string | null>(null);
   const [systemDark, setSystemDark] = useState(false);
   const { selection, selectedText, updateFromElement, setSelection } = useSelection(draftText);
-  const { preview: rewritePreview, run: requestRewrite, cancel: cancelRewrite, selectAlternative, editReplacement, resetReplacement } = useRewrite();
+  const { preview: storedRewritePreview, run: requestRewrite, cancel: cancelRewrite, selectAlternative, editReplacement, resetReplacement, markStale } = useRewrite();
+  // Keep the request state when moving around the library, but never expose or
+  // apply it in a different document. Identical text in two drafts is not enough
+  // to establish ownership: the document id is the boundary. The current draft
+  // also controls whether the stored passage still matches, so a stale pause is
+  // visible before the writer clicks Apply rather than only after a refusal.
+  const rewritePreview = rewritePreviewForDraft(rewritePreviewForDocument(storedRewritePreview, activeId), draftText);
   const analysisState = useAnalysis({ text: draftText, goals: activeGoals, style: activeStyle, settings: workspace.provider, aiEnabled: workspace.aiEnabled, classifier: workspace.classifier ?? null });
   const analysis = analysisState.analysis;
   const issues = analysis.issues;
@@ -609,10 +627,11 @@ export default function Home() {
     if (next !== null) {
       cancelRewrite();
       updateDraft(next, false);
+      resetUnhidden(next);
       setSelection({ start: 0, end: 0 });
       setActiveIssueId(null);
     }
-  }, [cancelRewrite, setSelection, updateDraft]);
+  }, [cancelRewrite, resetUnhidden, setSelection, updateDraft]);
 
   const undo = useCallback(() => {
     applyHistory(historyStore.undo(activeId || "draft"));
@@ -621,37 +640,69 @@ export default function Home() {
     applyHistory(historyStore.redo(activeId || "draft"));
   }, [activeId, applyHistory, historyStore]);
 
+  const recoverDocumentConflict = useCallback((mode: ConflictMode, documentId?: string) => {
+    const record = documentId === undefined
+      ? documents.pendingConflict
+      : documents.pendingConflicts.find((item) => item.documentId === documentId);
+    const replacesActiveDraft = Boolean(
+      record
+      && record.documentId === documents.activeId
+      && documents.documents.some((document) => document.id === record.documentId),
+    );
+    // recoverConflict applies the in-memory replacement before its first await.
+    // A false result can therefore mean the follow-up flush failed, not that
+    // the old text is still active; reset against the captured saved text either way.
+    void documents.recoverConflict(mode, documentId);
+    if (mode === "use-saved" && replacesActiveDraft && record) {
+      resetUnhidden(record.savedDraft);
+      setSelection({ start: 0, end: 0 });
+      setActiveIssueId(null);
+    }
+  }, [documents, resetUnhidden, setSelection]);
+
   const runRewrite = useCallback((label: string, instruction: string) => {
     if (!selectedText.trim()) return;
     // Significant rewrites ask the provider for genuinely different
     // alternatives; small fixes stay single-answer. The preview still decides.
     const action = rewriteActionsFor(selectedText, activeGoals, activeStyle).find((candidate) => candidate.label === label);
     const finalInstruction = action?.significant ? significantRewriteInstruction(instruction) : instruction;
-    void requestRewrite({ label, instruction: finalInstruction, text: selectedText, selection, goals: activeGoals, style: activeStyle, settings: workspace.provider, aiEnabled: workspace.aiEnabled, draft: draftText });
-  }, [activeGoals, activeStyle, requestRewrite, selectedText, selection, draftText, workspace.provider, workspace.aiEnabled]);
+    void requestRewrite({ label, instruction: finalInstruction, text: selectedText, selection, goals: activeGoals, style: activeStyle, settings: workspace.provider, aiEnabled: workspace.aiEnabled, documentId: activeId, draft: draftText });
+  }, [activeGoals, activeId, activeStyle, requestRewrite, selectedText, selection, draftText, workspace.provider, workspace.aiEnabled]);
 
   const applyRewrite = useCallback((insert: boolean) => {
-    if (!rewritePreview || !canApplyRewritePreview(rewritePreview)) return;
+    // Check identity here as well as in the derived preview: this handler is the
+    // final write barrier, and must remain safe if its inputs are ever rewired.
+    if (!rewritePreviewForDocument(rewritePreview, activeId) || !rewritePreview || !canApplyRewritePreview(rewritePreview)) return;
     const { start, end } = rewritePreview.selection;
-    if (draftText.slice(start, end) !== rewritePreview.original) { cancelRewrite(); return; }
+    if (draftText.slice(start, end) !== rewritePreview.original) {
+      // The draft moved on after this preview was requested, so applying at the
+      // stored offsets could corrupt the writer's text. Refusing used to cancel
+      // the whole preview silently, discarding wording the writer edited by hand
+      // with no explanation — a click that reads as a broken button. Pause the
+      // apply with the reason instead and keep the wording visible and copyable.
+      markStale(STALE_REWRITE_MESSAGE);
+      return;
+    }
     // Checkpoint before a significant rewrite: replacing a large selection is
     // exactly the kind of change worth being able to undo from history.
     const selectedLength = end - start;
     if (selectedLength >= 200 || rewritePreview.source === "ai") documents.saveSnapshot("manual");
     const next = insert ? `${draftText.slice(0, end)}\n${rewritePreview.replacement}${draftText.slice(end)}` : `${draftText.slice(0, start)}${rewritePreview.replacement}${draftText.slice(end)}`;
     updateDraft(next);
-    setSelection(insert ? { start: end + 1, end: end + 1 + rewritePreview.replacement.length } : { start, end: start + rewritePreview.replacement.length });
+    setSelection(insert ? { start: end + 1, end: end + 1 + rewritePreview.replacement.length } : { start, end: start + rewritePreview.replacement.length }, next.length);
     cancelRewrite();
     window.setTimeout(() => textareaRef.current?.focus(), 0);
-  }, [cancelRewrite, documents, rewritePreview, setSelection, updateDraft, draftText]);
+  }, [activeId, cancelRewrite, documents, markStale, rewritePreview, setSelection, updateDraft, draftText]);
 
   const retryRewrite = useCallback(() => {
-    if (!rewritePreview) return;
+    if (!rewritePreview || !canRetryRewritePreview(rewritePreview)) return;
     void requestRewrite({ ...createRewriteRetryArgs(rewritePreview, workspace.provider), draft: rewritePreview.draft ?? draftText });
   }, [requestRewrite, rewritePreview, workspace.provider, draftText]);
 
   const copyRewrite = useCallback(() => {
-    if (rewritePreview && canApplyRewritePreview(rewritePreview)) void navigator.clipboard?.writeText(rewritePreview.replacement);
+    // Copy stays available on a stale preview: it is read-only, and it is the
+    // recovery path for wording the writer edited by hand after the draft moved.
+    if (rewritePreview && canCopyRewritePreview(rewritePreview)) void navigator.clipboard?.writeText(rewritePreview.replacement);
   }, [rewritePreview]);
 
   // New documents start from the writer's current goals: the workspace copy
@@ -752,8 +803,12 @@ export default function Home() {
     setSelection({ start: 0, end: 0 });
     setDismissedIssueKeys([]);
     setActiveIssueId(null);
+    // Offset-derived finding ids can collide when two drafts have identical
+    // text. Clear the held-back overrides at the document boundary so opening
+    // another draft cannot inherit the previous draft's review choices.
+    resetUnhidden(target.draft);
     setView("write");
-  }, [cancelRewrite, documents, setSelection, historyStore]);
+  }, [cancelRewrite, documents, setSelection, historyStore, resetUnhidden]);
 
   const importFromFile = useCallback((file: File) => {
     // Refuse an oversized file before reading it. `file.text()` loads the whole
@@ -776,12 +831,13 @@ export default function Home() {
       activityRef.current.replace(document.id, result.text);
       setDismissedIssueKeys([]);
       setActiveIssueId(null);
+      setSelection({ start: 0, end: 0 });
       setView("write");
       resetUnhidden(result.text);
     }).catch(() => {
       setImportError("That file could not be read. Try selecting it again.");
     });
-  }, [defaultDialect, defaultGoals, documents, resetUnhidden, historyStore]);
+  }, [defaultDialect, defaultGoals, documents, resetUnhidden, historyStore, setSelection]);
 
   const exportDocument = useCallback((id: string, format: "txt" | "md" | "pdf") => {
     const target = documents.documents.find((document) => document.id === id);
@@ -828,11 +884,17 @@ export default function Home() {
     setSelection({ start: 0, end: 0 });
     setDismissedIssueKeys([]);
     setActiveIssueId(null);
+    // A duplicate is a new document boundary even when its text is identical.
+    resetUnhidden(copy.draft);
     setView("write");
-  }, [documents, setSelection, historyStore]);
+  }, [documents, setSelection, historyStore, resetUnhidden]);
 
   const deleteDocument = useCallback((id: string) => {
     const wasActive = id === documents.activeId;
+    // The lifecycle promotes the first remaining document, or a fresh blank one.
+    const nextActive = wasActive
+      ? documents.documents.find((document) => document.id !== id)
+      : null;
     // Drop the deleted document's undo history so its text cannot reappear.
     historyStore.remove(id);
     documents.remove(id);
@@ -841,7 +903,8 @@ export default function Home() {
     setDismissedIssueKeys([]);
     setActiveIssueId(null);
     setSelection({ start: 0, end: 0 });
-  }, [documents, setSelection, historyStore]);
+    resetUnhidden(nextActive?.draft ?? "");
+  }, [documents, setSelection, historyStore, resetUnhidden]);
 
   // Document content lives in exactly one state system (the document store),
   // so no mirror or repair effect is needed: the editor reads documents.active
@@ -1005,8 +1068,8 @@ export default function Home() {
     updateDraft(nextText);
     const remaining = findMatches(nextText, findQuery, findOptions);
     setFindIndex(remaining.length ? Math.min(findIndex, remaining.length - 1) : 0);
-    setReviewAnnouncement(`Replaced ${count} match${count === 1 ? "" : "es"}.`);
-  }, [draftText, findIndex, findMatchesList, findOptions, findQuery, findReplacement, updateDraft]);
+    setReviewAnnouncement(replaceAllAnnouncement(count, findReplaceAllCapped));
+  }, [draftText, findIndex, findMatchesList, findReplaceAllCapped, findOptions, findQuery, findReplacement, updateDraft]);
 
   const readBackupActivityRaw = useCallback(() => {
     try {
@@ -1036,10 +1099,10 @@ export default function Home() {
   // Nothing reloads unless every persistence surface confirms its writes:
   // pending lifecycle writes live in memory and a reload would drop them.
   const restoreBackup = useCallback(async (backup: RestorableBackup, mode: "replace" | "merge") => {
-    cancelRewrite();
-    // Merge keeps everything current and only adds: settings, activity and
-    // the open document are untouched, and the merged drafts join the live
-    // state through the normal path — no reload, nothing at risk.
+    // Merge keeps everything current and only adds: settings, activity,
+    // the open document and its rewrite preview are untouched, and the merged
+    // drafts join the live state through the normal path — no reload, nothing
+    // at risk. A failed merge must not discard hand-edited replacement wording.
     if (mode === "merge") {
       const merged = await documents.mergeAll(backup.documents);
       if (!merged.ok) return merged;
@@ -1047,6 +1110,8 @@ export default function Home() {
       if (!flushed) return { ok: false as const, error: "The merged drafts could not be saved locally. Nothing was reloaded; retry the restore." };
       return { ok: true as const, merged: merged.merged };
     }
+    // Replacement changes the active document, so only this route cancels its preview.
+    cancelRewrite();
     const replaced = await documents.replaceAll(backup.documents, backup.workspace.activeDocumentId);
     if (!replaced.ok) return replaced;
     setWorkspace(backup.workspace);
@@ -1081,13 +1146,15 @@ export default function Home() {
     }
     // Clearing local data clears every undo history too.
     historyStore.clear();
+    // The fresh blank draft starts with no held-back review overrides.
+    resetUnhidden("");
     setSettingsOpen(false);
     setNewDraftOpen(false);
     setClearDataOpen(false);
     setSelection({ start: 0, end: 0 });
     setDismissedIssueKeys([]);
     setActiveIssueId(null);
-  }, [cancelRewrite, clearPersistedData, documents, setSelection, historyStore]);
+  }, [cancelRewrite, clearPersistedData, documents, setSelection, historyStore, resetUnhidden]);
 
   useEffect(() => {
     const handleShortcuts = (event: KeyboardEvent) => {
@@ -1171,7 +1238,7 @@ export default function Home() {
           if (!target.replacement || target.replacement === target.original) {
             // Nothing safe to insert. Say so rather than silently doing
             // nothing: a keypress with no feedback reads as a broken key.
-            setReviewAnnouncement(`${target.title} has no automatic change. Press Backspace to ignore it.`);
+            setReviewAnnouncement(reviewNoAutomaticChangeAnnouncement(target));
             return;
           }
           acceptIssue(target);
@@ -1193,7 +1260,11 @@ export default function Home() {
         acceptAll();
         return;
       }
-      if (event.key === "Escape" && rewritePreview) { cancelRewrite(); return; }
+      // Escape cancels the rewrite preview only when no dialog is open. The
+      // dialogs close on the same Escape keydown without stopping propagation,
+      // so an unguarded branch dismissed two layers at once and discarded the
+      // writer's edited replacement text behind the find or conflict dialog.
+      if (rewriteEscapeAllowed(event, { dialogOpen, rewritePreviewOpen: Boolean(rewritePreview) })) { cancelRewrite(); return; }
       if (shortcutsKeyAllowed(event, { dialogOpen, rewritePreviewOpen: Boolean(rewritePreview) })) { event.preventDefault(); setShortcutsOpen(true); }
     };
     window.addEventListener("keydown", handleShortcuts);
@@ -1217,13 +1288,13 @@ export default function Home() {
       { id: "go-insights", label: "Open writing insights", group: "Navigate", keywords: ["scores", "report"] },
       { id: "go-history", label: "Open version history", group: "Navigate", keywords: ["versions", "snapshots"], enabled: Boolean(documents.active) },
       { id: "go-extension", label: "Open extension guide", group: "Navigate", keywords: ["browser", "plugin"] },
-      { id: "find", label: "Find and replace in this draft", group: "This draft", keywords: ["search"], shortcut: "⌘F", enabled: inDraft },
+      { id: "find", label: "Find and replace in this draft", group: "This draft", keywords: ["search"], shortcut: "⌘F", enabled: inDraft, opensDialog: true },
       { id: "save", label: "Save a checkpoint", group: "This draft", keywords: ["save", "snapshot"], shortcut: "⌘S", enabled: inDraft },
       { id: "undo", label: "Undo the last edit", group: "This draft", enabled: inDraft && historySnapshot.canUndo },
       { id: "redo", label: "Redo the last edit", group: "This draft", enabled: inDraft && historySnapshot.canRedo },
-      { id: "settings", label: "Open settings", group: "App", keywords: ["api key", "provider", "preferences"] },
-      { id: "shortcuts", label: "Show keyboard shortcuts", group: "App", keywords: ["help", "keys"], shortcut: "?" },
-      { id: "new-draft", label: "Start a new draft", group: "App", keywords: ["create", "blank"] },
+      { id: "settings", label: "Open settings", group: "App", keywords: ["api key", "provider", "preferences"], opensDialog: true },
+      { id: "shortcuts", label: "Show keyboard shortcuts", group: "App", keywords: ["help", "keys"], shortcut: "?", opensDialog: true },
+      { id: "new-draft", label: "Start a new draft", group: "App", keywords: ["create", "blank"], opensDialog: Boolean((documents.active?.draft ?? "").trim()) },
       { id: "sample", label: "Load the sample draft", group: "App", keywords: ["example"] },
       {
         id: "theme",
@@ -1372,20 +1443,20 @@ export default function Home() {
             {shouldShowDashboardSkeleton ? (
               <DocumentDashboardSkeleton />
             ) : (
-              view === "home" ? <DocumentDashboard summaries={documents.summaries} documents={documents.documents} activeId={documents.activeId} importError={importError} loading={loading} onOpen={openDocument} onNew={newDocument} onSample={loadSampleDocument} onDuplicate={duplicateDocument} onDelete={deleteDocument} onImport={importFromFile} onExport={exportDocument} onHistory={(id) => { documents.open(id); setView("history"); }} /> : null
+              view === "home" ? <DocumentDashboard summaries={documents.summaries} documents={documents.documents} activeId={documents.activeId} importError={importError} loading={loading} onOpen={openDocument} onNew={newDocument} onSample={loadSampleDocument} onDuplicate={duplicateDocument} onDelete={deleteDocument} onImport={importFromFile} onExport={exportDocument} onHistory={(id) => { openDocument(id); setView("history"); }} /> : null
             )}
             
             {shouldShowEditorSkeleton ? (
               <EditorSkeleton />
             ) : (
-              view === "write" ? <EditorWorkspace draft={draftText} loading={loading} goals={activeGoals} style={activeStyle} dialect={activeStyle.dialect} onDialectChange={updateDialect} analysis={analysis} openIssues={openIssues} visibleIssues={visibleIssues} suggestions={suggestions} activeIssueId={currentActiveIssueId} filter={filter} categoryFilter={categoryFilter} categoryOptions={filterableCategories(suggestions.report)} onCategoryFilterChange={setCategoryFilter} analyzing={analysisState.isAnalysing} analysisStatusLabel={analysisStatusLabel} analysisError={analysisState.error} savedLabel={conflictLabel} saveError={saveError} selection={selection} selectedText={selectedText} customInstruction={customInstruction} rewritePreview={rewritePreview} suggestionsOpen={suggestionsOpen} focusMode={focusMode} canUndo={historySnapshot.canUndo} canRedo={historySnapshot.canRedo} registerTextarea={registerTextarea} registerHighlight={registerHighlight} onDraftChange={(event) => updateDraft(event.target.value)} onGoalChange={updateGoals} onFilterChange={setFilter} onSelectionChange={() => updateFromElement(textareaRef.current)} onScroll={scrollEditor} onSelectIssue={onSelectIssue} onAcceptIssue={acceptIssue} onDismissIssue={dismissIssue} onAddToDictionary={onAddToDictionary} onRuleControl={ruleControl} onApplyGroup={applyGroup} onDismissGroup={dismissGroup} reviewedCount={reviewedCount} onAcceptAll={acceptAll} onUndo={undo} onRedo={redo} onRunRewrite={runRewrite} onCustomInstructionChange={setCustomInstruction} onReplaceRewrite={applyRewrite} onCopyRewrite={copyRewrite} onRetryRewrite={retryRewrite} onCancelRewrite={cancelRewrite} onSelectRewriteAlternative={selectAlternative} onEditRewriteReplacement={editReplacement} onResetRewriteReplacement={resetReplacement} onToggleSuggestions={() => setSuggestionsOpen((value) => !value)} onToggleFocusMode={() => setFocusMode((value) => !value)} onNewDocument={newDocument} onClearDocument={clearDocument} onRestoreSample={restoreSample} onOpenShortcuts={() => setShortcutsOpen(true)} onOpenSettings={openSettings} onSelectRange={onSelectRange} /> : null
+              view === "write" ? <EditorWorkspace documentId={documents.activeId} draft={draftText} loading={loading} goals={activeGoals} style={activeStyle} dialect={activeStyle.dialect} onDialectChange={updateDialect} analysis={analysis} openIssues={openIssues} visibleIssues={visibleIssues} suggestions={suggestions} activeIssueId={currentActiveIssueId} filter={filter} categoryFilter={categoryFilter} categoryOptions={filterableCategories(suggestions.report)} onCategoryFilterChange={setCategoryFilter} analyzing={analysisState.isAnalysing} analysisStatusLabel={analysisStatusLabel} analysisError={analysisState.error} savedLabel={conflictLabel} saveError={saveError} selection={selection} selectedText={selectedText} customInstruction={customInstruction} rewritePreview={rewritePreview} suggestionsOpen={suggestionsOpen} focusMode={focusMode} canUndo={historySnapshot.canUndo} canRedo={historySnapshot.canRedo} registerTextarea={registerTextarea} registerHighlight={registerHighlight} onDraftChange={(event) => updateDraft(event.target.value)} onGoalChange={updateGoals} onFilterChange={setFilter} onSelectionChange={() => updateFromElement(textareaRef.current)} onScroll={scrollEditor} onSelectIssue={onSelectIssue} onAcceptIssue={acceptIssue} onDismissIssue={dismissIssue} onAddToDictionary={onAddToDictionary} onRuleControl={ruleControl} onApplyGroup={applyGroup} onDismissGroup={dismissGroup} reviewedCount={reviewedCount} onAcceptAll={acceptAll} onUndo={undo} onRedo={redo} onRunRewrite={runRewrite} onCustomInstructionChange={setCustomInstruction} onReplaceRewrite={applyRewrite} onCopyRewrite={copyRewrite} onRetryRewrite={retryRewrite} onCancelRewrite={cancelRewrite} onSelectRewriteAlternative={selectAlternative} onEditRewriteReplacement={editReplacement} onResetRewriteReplacement={resetReplacement} onToggleSuggestions={() => setSuggestionsOpen((value) => !value)} onToggleFocusMode={() => setFocusMode((value) => !value)} onNewDocument={newDocument} onClearDocument={clearDocument} onRestoreSample={restoreSample} onOpenShortcuts={() => setShortcutsOpen(true)} onOpenSettings={openSettings} onSelectRange={onSelectRange} /> : null
             )}
             
             {/* openSettings (HEAD) is kept everywhere so the dialog-mount gate
                 stays consistent; the history restore uses both sides' identical
                 historyStore.reset(...) call. */}
             {view === "insights" ? <InsightsView analysis={analysis} goals={activeGoals} style={activeStyle} openIssues={openIssues} tierCounts={suggestions.report.byTier} progress={progress} activity={activitySummary} displayed={suggestions.displayed} report={suggestions.report} onBack={() => setView("write")} onOpenSettings={openSettings} onJumpToIssue={(issue) => { setView("write"); onSelectIssue(issue); }} /> : null}
-            {view === "history" && documents.active ? <VersionHistoryView document={documents.active} onBack={() => setView("write")} onRestore={(snapshot) => { const before = documents.active?.draft ?? ""; documents.restoreSnapshot(documents.activeId, snapshot.id); historyStore.reset(documents.activeId, [before, snapshot.text]); setView("write"); resetUnhidden(snapshot.text); }} onDuplicateSnapshot={(snapshot) => { documents.duplicateSnapshot(documents.activeId, snapshot.id); setView("write"); }} /> : null}
+            {view === "history" && documents.active ? <VersionHistoryView document={documents.active} onBack={() => setView("write")} onRestore={(snapshot) => { const before = documents.active?.draft ?? ""; if (!documents.restoreSnapshot(documents.activeId, snapshot.id)) { showToast({ message: "That version could not be restored. Your current draft and review are unchanged.", type: "error" }); return; } historyStore.reset(documents.activeId, [before, snapshot.text]); setSelection({ start: 0, end: 0 }); setActiveIssueId(null); setView("write"); resetUnhidden(snapshot.text); }} onDuplicateSnapshot={(snapshot) => { const copy = documents.duplicateSnapshot(documents.activeId, snapshot.id); if (!copy) { showToast({ message: "That version could not be saved as a new document. Your current draft and review are unchanged.", type: "error" }); return; } historyStore.open(copy.id, copy.draft); setSelection({ start: 0, end: 0 }); setDismissedIssueKeys([]); setActiveIssueId(null); resetUnhidden(copy.draft); setView("write"); }} /> : null}
             {view === "extension" ? <ExtensionGuide onOpenSettings={openSettings} /> : null}
           </main>
         </div>
@@ -1397,11 +1468,11 @@ export default function Home() {
           that delayed first paint of the dashboard. HEAD's gating is kept over
           origin/main's eager mounting, and every dialog receives themeName so
           portals stay dark themed (origin/main only passed it to settings). */}
-      {settingsOpen || settingsDialogMounted ? <ProviderSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} settings={workspace.provider} style={workspace.style} theme={themeName} aiEnabled={workspace.aiEnabled} classifier={workspace.classifier ?? null} onSettingsChange={updateProvider} onClassifierChange={(classifier) => updateWorkspace({ classifier })} onStyleChange={updateStyle} onAiEnabledChange={updateAiEnabled} onForgetKeys={cancelRewrite} onSave={saveNow} onClearData={() => { setSettingsOpen(false); setClearDataOpen(true); }} backupDocuments={documents.documents} backupWorkspace={workspace} readBackupActivityRaw={readBackupActivityRaw} onBackupExported={markBackupExported} onRestoreBackup={restoreBackup} /> : null}
+      {settingsOpen || settingsDialogMounted ? <ProviderSettingsDialog open={settingsOpen} installPrompt={installPrompt} onOpenChange={setSettingsOpen} settings={workspace.provider} style={workspace.style} theme={themeName} aiEnabled={workspace.aiEnabled} classifier={workspace.classifier ?? null} onSettingsChange={updateProvider} onClassifierChange={(classifier) => updateWorkspace({ classifier })} onStyleChange={updateStyle} onAiEnabledChange={updateAiEnabled} onForgetKeys={cancelRewrite} onSave={saveNow} onClearData={() => { setSettingsOpen(false); setClearDataOpen(true); }} backupDocuments={documents.documents} backupWorkspace={workspace} readBackupActivityRaw={readBackupActivityRaw} onBackupExported={markBackupExported} onRestoreBackup={restoreBackup} /> : null}
       {shortcutsOpen ? <KeyboardShortcutsOverlay open={shortcutsOpen} onOpenChange={setShortcutsOpen} theme={themeName} /> : null}
       {newDraftOpen ? <NewDraftDialogComponent open={newDraftOpen} onOpenChange={setNewDraftOpen} onConfirm={startNewDocument} theme={themeName} /> : null}
       {clearDataOpen ? <ClearDataDialogComponent open={clearDataOpen} onOpenChange={setClearDataOpen} onConfirm={clearLocalData} theme={themeName} /> : null}
-      {findOpen ? <FindReplaceDialog open={findOpen} onOpenChange={changeFindOpen} theme={themeName} query={findQuery} onQueryChange={changeFindQuery} replacement={findReplacement} onReplacementChange={setFindReplacement} matchCase={Boolean(findOptions.matchCase)} wholeWord={Boolean(findOptions.wholeWord)} onOptionChange={changeFindOption} status={findStatus(findMatchesList, findIndex, findQuery)} hasMatches={findMatchesList.length > 0} onNext={() => stepFind("next")} onPrevious={() => stepFind("previous")} onReplace={replaceCurrentMatch} onReplaceAll={replaceEveryMatch} /> : null}
+      {findOpen ? <FindReplaceDialog open={findOpen} onOpenChange={changeFindOpen} theme={themeName} query={findQuery} onQueryChange={changeFindQuery} replacement={findReplacement} onReplacementChange={setFindReplacement} matchCase={Boolean(findOptions.matchCase)} wholeWord={Boolean(findOptions.wholeWord)} onOptionChange={changeFindOption} status={findStatus(findMatchesList, findIndex, findQuery, findHasMoreMatches)} hasMatches={findMatchesList.length > 0} onNext={() => stepFind("next")} onPrevious={() => stepFind("previous")} onReplace={replaceCurrentMatch} replaceAllCapped={findReplaceAllCapped} onReplaceAll={replaceEveryMatch} /> : null}
       {paletteOpen ? <CommandPalette open={paletteOpen} onOpenChange={changePaletteOpen} theme={themeName} commands={paletteCommands} onRun={runPaletteCommand} /> : null}
       {conflictOpen && visibleConflicts.length > 0 ? (
         <ConflictRecoveryDialog
@@ -1413,7 +1484,7 @@ export default function Home() {
           }}
           records={visibleConflicts}
           record={visibleConflicts[0]}
-          onRecover={(mode, documentId) => { void documents.recoverConflict(mode, documentId); }}
+          onRecover={recoverDocumentConflict}
           theme={themeName}
         />
       ) : null}

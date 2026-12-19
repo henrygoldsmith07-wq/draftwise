@@ -94,6 +94,8 @@ export function useReadAloud({ text, dialect }: { text: string; dialect: Dialect
   // timer id lets unmount and a superseding run cancel a start that has not
   // happened yet, instead of letting it read the old draft into a new view.
   const startTimerRef = useRef<number | null>(null);
+  // The ref lets Pause distinguish a not-yet-started utterance from active speech.
+  const positionRef = useRef(0);
 
   const cancelEngine = useCallback(() => {
     if (typeof window === "undefined" || !window.speechSynthesis) return;
@@ -113,6 +115,7 @@ export function useReadAloud({ text, dialect }: { text: string; dialect: Dialect
     segmentsRef.current = [];
     cancelEngine();
     setStatus("idle");
+    positionRef.current = 0;
     setPosition(0);
     setRange(null);
     setMessage(announcement);
@@ -142,6 +145,7 @@ export function useReadAloud({ text, dialect }: { text: string; dialect: Dialect
       utterance.onstart = () => {
         if (run !== runRef.current) return;
         setStatus("speaking");
+        positionRef.current = current + 1;
         setPosition(current + 1);
         setRange({ start: segment.start, end: segment.end });
       };
@@ -151,9 +155,14 @@ export function useReadAloud({ text, dialect }: { text: string; dialect: Dialect
       };
       utterance.onerror = (event) => {
         if (run !== runRef.current) return;
-        // `cancel` and `interrupt` are how a stopped run ends; they are not
-        // failures and must not be announced as one.
-        if (event.error === "canceled" || event.error === "interrupted") return;
+        // A user-initiated stop invalidates the run before cancelling, so its
+        // late event is ignored above. If the browser cancels or interrupts the
+        // current run, leave the same clean idle state instead of keeping a
+        // frozen highlight and a live-looking Pause control.
+        if (event.error === "canceled" || event.error === "interrupted") {
+          reset("Reading stopped by the browser.");
+          return;
+        }
         reset("");
         setMessage("Your browser could not read this draft aloud.");
       };
@@ -174,6 +183,7 @@ export function useReadAloud({ text, dialect }: { text: string; dialect: Dialect
     segmentsRef.current = segments;
     spokenTextRef.current = text;
     setTotal(segments.length);
+    positionRef.current = 0;
     setPosition(0);
     setRange(null);
     setStatus("speaking");
@@ -191,18 +201,45 @@ export function useReadAloud({ text, dialect }: { text: string; dialect: Dialect
   }, [cancelEngine, clearPendingStart, speakFrom, text]);
 
   const pause = useCallback(() => {
-    if (typeof window === "undefined" || !window.speechSynthesis) return;
-    window.speechSynthesis.pause();
+    if (typeof window === "undefined" || !window.speechSynthesis || spokenTextRef.current === null) return;
+    if (positionRef.current === 0) {
+      // No utterance has started yet. Invalidate callbacks as well as clearing
+      // the timer, then retain the segments so Resume can start a fresh run.
+      clearPendingStart();
+      runRef.current += 1;
+      cancelEngine();
+      setRange(null);
+    } else {
+      window.speechSynthesis.pause();
+    }
     setStatus("paused");
     setMessage("Reading paused.");
-  }, []);
+  }, [cancelEngine, clearPendingStart]);
 
   const resume = useCallback(() => {
-    if (typeof window === "undefined" || !window.speechSynthesis) return;
+    if (typeof window === "undefined" || !window.speechSynthesis || spokenTextRef.current === null || segmentsRef.current.length === 0) return;
+    if (positionRef.current === 0) {
+      // The startup run was invalidated by Pause. Start a new run from the
+      // retained first segment rather than resuming an utterance that never existed.
+      clearPendingStart();
+      const run = runRef.current + 1;
+      runRef.current = run;
+      cancelEngine();
+      positionRef.current = 0;
+      setPosition(0);
+      setRange(null);
+      setStatus("speaking");
+      setMessage("Reading resumed.");
+      startTimerRef.current = window.setTimeout(() => {
+        startTimerRef.current = null;
+        speakFrom(0, run);
+      }, 0);
+      return;
+    }
     window.speechSynthesis.resume();
     setStatus("speaking");
     setMessage("Reading resumed.");
-  }, []);
+  }, [cancelEngine, clearPendingStart, speakFrom]);
 
   const stop = useCallback(() => {
     reset("");

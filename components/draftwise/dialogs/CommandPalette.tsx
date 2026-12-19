@@ -4,7 +4,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { flattenCommandGroups, groupCommands, rankCommands, resolvePaletteIndex, stepPaletteIndex, type PaletteCommand } from "@/lib/command-palette";
+import { dispatchPaletteCommand, flattenCommandGroups, groupCommands, rankCommands, resolvePaletteIndex, stepPaletteIndex, type PaletteCommand } from "@/lib/command-palette";
 
 export interface CommandPaletteProps {
   open: boolean;
@@ -51,9 +51,7 @@ export function CommandPalette({ open, onOpenChange, theme, commands, onRun }: C
   const index = resolvePaletteIndex(displayCommands, activeId);
 
   const run = useCallback((command: PaletteCommand | undefined) => {
-    if (!command) return;
-    onRun(command.id);
-    onOpenChange(false);
+    dispatchPaletteCommand(command, onRun, onOpenChange);
   }, [onRun, onOpenChange]);
 
   const focusInput = useCallback((node: HTMLInputElement | null) => {
@@ -92,7 +90,13 @@ export function CommandPalette({ open, onOpenChange, theme, commands, onRun }: C
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg" data-theme={theme} aria-label="Command palette">
+      {/* The page owns return focus so a newly opened dialog keeps it. */}
+      <DialogContent
+        className="max-w-lg"
+        data-theme={theme}
+        aria-label="Command palette"
+        onCloseAutoFocus={(event) => event.preventDefault()}
+      >
         <DialogHeader>
           <DialogTitle>Command palette</DialogTitle>
           <DialogDescription>

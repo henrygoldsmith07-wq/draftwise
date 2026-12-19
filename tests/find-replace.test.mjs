@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   MAX_FIND_MATCHES,
   clampMatchIndex,
   findMatches,
+  findMatchesWithOverflow,
   findStatus,
   matchIndexFromCaret,
   replaceAll,
+  replaceAllAnnouncement,
   replaceOne,
   stepMatchIndex,
 } from "../lib/find-replace.ts";
@@ -46,6 +49,28 @@ test("an empty query never matches", () => {
 test("match lists are bounded so a huge draft cannot freeze the dialog", () => {
   const text = "word ".repeat(MAX_FIND_MATCHES + 50);
   assert.equal(findMatches(text, "word").length, MAX_FIND_MATCHES);
+});
+
+test("exactly at the cap is distinct from a real overflow", () => {
+  const exact = findMatchesWithOverflow("word ".repeat(MAX_FIND_MATCHES), "word");
+  assert.equal(exact.matches.length, MAX_FIND_MATCHES);
+  assert.equal(exact.hasMore, false);
+  assert.equal(findStatus(exact.matches, 0, "word", exact.hasMore), `1 of ${MAX_FIND_MATCHES}`);
+  assert.equal(replaceAllAnnouncement(exact.matches.length, exact.hasMore), `Replaced ${MAX_FIND_MATCHES} matches.`);
+
+  const over = findMatchesWithOverflow("word ".repeat(MAX_FIND_MATCHES + 1), "word");
+  assert.equal(over.matches.length, MAX_FIND_MATCHES);
+  assert.equal(over.hasMore, true);
+  assert.equal(findStatus(over.matches, 0, "word", over.hasMore), `1 of ${MAX_FIND_MATCHES}+`);
+  assert.equal(
+    replaceAllAnnouncement(over.matches.length, over.hasMore),
+    `Replaced the first ${MAX_FIND_MATCHES} matches. Narrow Find to replace any others.`,
+  );
+
+  // A trailing partial word is not a valid whole-word overflow match.
+  const skipped = findMatchesWithOverflow(`${"word ".repeat(MAX_FIND_MATCHES)}sword`, "word", { wholeWord: true });
+  assert.equal(skipped.matches.length, MAX_FIND_MATCHES);
+  assert.equal(skipped.hasMore, false);
 });
 
 test("replace one and replace all keep unrelated text byte-for-byte", () => {
@@ -104,4 +129,31 @@ test("stepping continues from the visible match when the stored index is stale",
   assert.equal(stepMatchIndex(-1, 3, "previous"), 2);
   assert.equal(stepMatchIndex(99, 3, "next"), 0);
   assert.equal(stepMatchIndex(99, 3, "previous"), 1);
+});
+
+test("bulk replacement announcements name the ordinary and capped scopes", () => {
+  assert.equal(replaceAllAnnouncement(1, false), "Replaced 1 match.");
+  assert.equal(replaceAllAnnouncement(2, false), "Replaced 2 matches.");
+  assert.equal(
+    replaceAllAnnouncement(MAX_FIND_MATCHES, true),
+    `Replaced the first ${MAX_FIND_MATCHES} matches. Narrow Find to replace any others.`,
+  );
+});
+
+test("the capped bulk action is labelled and described instead of claiming all", async () => {
+  const [dialog, page] = await Promise.all([
+    readFile(new URL("../components/draftwise/dialogs/FindReplaceDialog.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.ok(dialog.includes("replaceAllCapped"));
+  assert.ok(dialog.includes("`Replace first ${MAX_FIND_MATCHES}`"));
+  assert.ok(dialog.includes(': "Replace all"'));
+  assert.ok(dialog.includes("Only the first {MAX_FIND_MATCHES} matches are listed."));
+  assert.match(dialog, /aria-describedby=\{replaceAllCapped \? "find-replace-limit" : undefined\}/u);
+  assert.ok(page.includes("replaceAllCapped={findReplaceAllCapped}"));
+  assert.ok(page.includes("replaceAllAnnouncement(count, findReplaceAllCapped)"));
+  assert.ok(page.includes("findMatchesWithOverflow(draftText, findQuery, findOptions)"));
+  assert.ok(page.includes("const findReplaceAllCapped = findHasMoreMatches;"));
+  assert.ok(page.includes("findStatus(findMatchesList, findIndex, findQuery, findHasMoreMatches)"));
+  assert.ok(!page.includes("const findReplaceAllCapped = findMatchesList.length >= MAX_FIND_MATCHES;"));
 });

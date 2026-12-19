@@ -3,7 +3,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { Check, Download, HardDriveDownload, WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useInstallPrompt } from "@/hooks/useInstallPrompt";
+import type { InstallState } from "@/hooks/useInstallPrompt";
 import {
   describeOfflineReadiness,
   getServiceWorkerServerState,
@@ -23,13 +23,13 @@ import {
  * have to wonder whether the app worked — and a writer who has not installed
  * it should at least be able to find out that they can.
  */
-export function AppInstallSection() {
+export function AppInstallSection({ installPrompt }: { installPrompt: InstallState }) {
   const workerState = useSyncExternalStore(
     subscribeServiceWorker,
     getServiceWorkerState,
     getServiceWorkerServerState,
   );
-  const { canInstall, installed, install } = useInstallPrompt();
+  const { canInstall, installed, installing, install } = installPrompt;
   const [message, setMessage] = useState<string | null>(null);
 
   const readiness = describeOfflineReadiness(workerState, installed);
@@ -50,22 +50,24 @@ export function AppInstallSection() {
           <Button
             size="sm"
             variant="outline"
+            disabled={installing}
             onClick={async () => {
+              setMessage("Waiting for your browser's install choice…");
               const outcome = await install();
               setMessage(
                 outcome === "accepted"
-                  ? "Draftwise is installed. Open it from your device like any other app."
+                  ? "Install accepted. Your browser will finish adding Draftwise to this device."
                   : outcome === "dismissed"
-                    ? "No problem — you can install it later from here."
-                    : "This browser would not open the install prompt.",
+                    ? "No problem. Nothing was installed and your drafts are unchanged."
+                    : "This browser would not open the install prompt. Your drafts are unchanged.",
               );
             }}
           >
-            <Download size={13} /> Install Draftwise
+            <Download size={13} aria-hidden="true" /> {installing ? "Waiting for browser…" : "Install Draftwise"}
           </Button>
         </div>
       ) : null}
-      {message ? <p className="writing-profile-transfer-message" role="status">{message}</p> : null}
+      <p className="writing-profile-transfer-message" role="status" aria-live="polite" aria-atomic="true">{message ?? ""}</p>
     </div>
   );
 }

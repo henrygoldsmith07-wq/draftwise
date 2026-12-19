@@ -5,6 +5,7 @@ import { ChevronRight, Download, Info, ShieldCheck, Trash2, Upload } from "lucid
 import { useDialogFocusTrap } from "@/hooks/useDialogFocusTrap";
 import { Button } from "@/components/ui/button";
 import { AppInstallSection } from "@/components/draftwise/AppInstallSection";
+import type { InstallState } from "@/hooks/useInstallPrompt";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -35,6 +36,8 @@ function displayBackupDate(raw: string): string {
 interface ProviderSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Captured by the app shell so a closed dialog cannot miss the event. */
+  installPrompt: InstallState;
   /** App theme: the dialog portals outside .app-shell, so it carries its own scope for the dark palette. */
   theme: "dark" | "light";
   settings: ProviderSettings;
@@ -67,6 +70,7 @@ interface ProviderSettingsDialogProps {
 
 export function ProviderSettingsDialog({
   open,
+  installPrompt,
   onOpenChange,
   theme,
   settings,
@@ -86,7 +90,12 @@ export function ProviderSettingsDialog({
   onRestoreBackup,
   onBackupExported,
 }: ProviderSettingsDialogProps) {
-  const patchSettings = (patch: Partial<ProviderSettings>) => onSettingsChange({ ...settings, ...patch });
+  const patchSettings = (patch: Partial<ProviderSettings>) => {
+    if ("baseUrl" in patch || "apiKey" in patch || "customHeaders" in patch) {
+      invalidateConnectionTest();
+    }
+    onSettingsChange({ ...settings, ...patch });
+  };
   const patchStyle = (patch: Partial<StylePreferences>) => onStyleChange({ ...style, ...patch });
   const classifierValue: ClassifierSettings = classifier ?? DEFAULT_CLASSIFIER_SETTINGS;
   const patchClassifier = (patch: Partial<ClassifierSettings>) => onClassifierChange?.({ ...classifierValue, ...patch });
@@ -102,16 +111,38 @@ export function ProviderSettingsDialog({
   // "connected" before the writer depends on it.
   const [connectionTest, setConnectionTest] = useState<{ ok: boolean; message: string } | null>(null);
   const [testingConnection, setTestingConnection] = useState(false);
+  const connectionRequestRef = useRef(0);
+
+  function invalidateConnectionTest() {
+    connectionRequestRef.current += 1;
+    setTestingConnection(false);
+    setConnectionTest(null);
+  }
+
   const runConnectionTest = () => {
     if (testingConnection) return;
+    const requestId = ++connectionRequestRef.current;
+    const testedSettings = {
+      baseUrl: settings.baseUrl,
+      apiKey: settings.apiKey,
+      customHeaders: settings.customHeaders,
+    };
     setTestingConnection(true);
     setConnectionTest(null);
     // Loaded only when the writer actually tests a connection, not on first paint.
     void import("@/lib/ai-provider")
-      .then(({ testProviderConnection }) => testProviderConnection({ baseUrl: settings.baseUrl, apiKey: settings.apiKey, customHeaders: settings.customHeaders }))
-      .then((result) => setConnectionTest(result))
-      .catch(() => setConnectionTest({ ok: false, message: "The test failed unexpectedly. Check the URL and try again." }))
-      .finally(() => setTestingConnection(false));
+      .then(({ testProviderConnection }) => testProviderConnection(testedSettings))
+      .then((result) => {
+        if (connectionRequestRef.current === requestId) setConnectionTest(result);
+      })
+      .catch(() => {
+        if (connectionRequestRef.current === requestId) {
+          setConnectionTest({ ok: false, message: "The test failed unexpectedly. Check the URL and try again." });
+        }
+      })
+      .finally(() => {
+        if (connectionRequestRef.current === requestId) setTestingConnection(false);
+      });
   };
   // Profile portability: the writer's learned language data as a file they
   // own. Export downloads it; import merges a file additively and reports
@@ -210,6 +241,10 @@ export function ProviderSettingsDialog({
         setPendingBackup(null);
         setBackupMessage(`Merged into your library: ${parts.join(", ")}. Your current documents, settings and activity were left untouched.`);
       }
+    }).catch(() => {
+      setRestoring(false);
+      setPendingBackup(null);
+      setBackupMessage("The restore could not be completed. Check your current library before trying again.");
     });
   };
   const save = () => {
@@ -222,6 +257,7 @@ export function ProviderSettingsDialog({
     onOpenChange(false);
   };
   const forget = () => {
+    invalidateConnectionTest();
     onSettingsChange({ ...settings, apiKey: "", customHeaders: "" });
     onClassifierChange?.({ ...classifierValue, apiKey: "" });
     onAiEnabledChange(false);
@@ -451,7 +487,7 @@ export function ProviderSettingsDialog({
             <p className="writing-profile-transfer-message" role="status" aria-live="polite">{backupMessage ?? ""}</p>
           </div>
 
-          <AppInstallSection />
+          <AppInstallSection installPrompt={installPrompt} />
 
           <div className="settings-footnote">
             <Info size={14} />

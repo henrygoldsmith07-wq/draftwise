@@ -449,3 +449,149 @@ test("replaceAll reports failure when documents can only be kept in memory", asy
   assert.match(result.error, /durably/u);
   assert.equal(lifecycle.getSnapshot().saveStatus, "error");
 });
+
+const saveStatusSeed = { title: "Untitled draft", draft: "" };
+
+async function makeSaveStatusLifecycle(backend = new MemoryDocumentBackend()) {
+  const lifecycle = new DocumentLifecycle(backend, saveStatusSeed);
+  await lifecycle.load();
+  lifecycle.updateActive({ draft: "base" });
+  await lifecycle.flush();
+  return { lifecycle, backend };
+}
+
+async function settleSaveStatusWrite() {
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
+class HeldSaveStatusBackend extends MemoryDocumentBackend {
+  holdDraft = null;
+  held = [];
+  async put(document) {
+    if (document.draft === this.holdDraft) {
+      await new Promise((resolve) => this.held.push({ document, resolve }));
+    }
+    return super.put(document);
+  }
+  release(draft) {
+    const entry = this.held.find((item) => item.document.draft === draft);
+    assert.ok(entry, `expected a held write for ${draft}`);
+    entry.resolve();
+  }
+}
+
+test("queued edits and review metadata report saving before the debounce", async () => {
+  const { lifecycle } = await makeSaveStatusLifecycle();
+  lifecycle.updateActive({ draft: "new edit" });
+  assert.equal(lifecycle.getSnapshot().saveStatus, "saving");
+  assert.equal(lifecycle.hasPendingWrites(), true);
+  await lifecycle.flush();
+
+  lifecycle.recordReview({ worthMaking: 2, fixFirst: 1, analysedAt: 1234 });
+  assert.equal(lifecycle.getSnapshot().saveStatus, "saving");
+  assert.equal(lifecycle.hasPendingWrites(), true);
+  await lifecycle.flush();
+  assert.equal(lifecycle.getSnapshot().saveStatus, "saved");
+});
+
+test("an older flush cannot mark a newer queued edit as saved", async () => {
+  const backend = new HeldSaveStatusBackend();
+  const { lifecycle } = await makeSaveStatusLifecycle(backend);
+  backend.holdDraft = "v1";
+  lifecycle.updateActive({ draft: "v1" });
+  const firstFlush = lifecycle.flush();
+  await settleSaveStatusWrite();
+  assert.equal(backend.held.length, 1);
+
+  lifecycle.updateActive({ draft: "v2" });
+  backend.release("v1");
+  await firstFlush;
+  assert.equal(lifecycle.getSnapshot().saveStatus, "saving");
+  assert.equal(lifecycle.hasPendingWrites(), true);
+
+  await lifecycle.flush();
+  assert.equal(lifecycle.getSnapshot().saveStatus, "saved");
+  assert.equal(lifecycle.hasPendingWrites(), false);
+});
+
+test("flushSync reports an exit write in flight and settles after success", async () => {
+  const backend = new HeldSaveStatusBackend();
+  const { lifecycle } = await makeSaveStatusLifecycle(backend);
+  backend.holdDraft = "exit edit";
+  lifecycle.updateActive({ draft: "exit edit" });
+  lifecycle.flushSync();
+  assert.equal(lifecycle.getSnapshot().saveStatus, "saving");
+  assert.equal(backend.held.length, 1);
+
+  backend.release("exit edit");
+  await settleSaveStatusWrite();
+  await settleSaveStatusWrite();
+  assert.equal(lifecycle.getSnapshot().saveStatus, "saved");
+});
+
+test("flushSync reports a rejected exit write and keeps it retryable", async () => {
+  class RejectExitBackend extends MemoryDocumentBackend {
+    rejectDraft = null;
+    async put(document) {
+      if (document.draft === this.rejectDraft) {
+        this.rejectDraft = null;
+        throw new Error("quota exceeded");
+      }
+      return super.put(document);
+    }
+  }
+  const backend = new RejectExitBackend();
+  const { lifecycle } = await makeSaveStatusLifecycle(backend);
+  backend.rejectDraft = "exit failure";
+  lifecycle.updateActive({ draft: "exit failure" });
+  lifecycle.flushSync();
+  await settleSaveStatusWrite();
+  assert.equal(lifecycle.getSnapshot().saveStatus, "error");
+  assert.equal(lifecycle.hasPendingWrites(), true);
+
+  await lifecycle.flush();
+  assert.equal(lifecycle.getSnapshot().saveStatus, "saved");
+  assert.equal(lifecycle.hasPendingWrites(), false);
+});
+
+test("queue cancellation and additive merges reconcile save status", async () => {
+  const first = await makeSaveStatusLifecycle();
+  const original = first.lifecycle.getActive();
+  first.lifecycle.createNew("Second", "second");
+  await first.lifecycle.flush();
+  first.lifecycle.open(original.id);
+  first.lifecycle.updateActive({ draft: "pending before delete" });
+  await first.lifecycle.remove(original.id);
+  assert.equal(first.lifecycle.getSnapshot().saveStatus, "saved");
+  assert.equal(first.lifecycle.hasPendingWrites(), false);
+  first.lifecycle.flushSync();
+
+  const second = await makeSaveStatusLifecycle();
+  second.lifecycle.updateActive({ draft: "pending before merge" });
+  await second.lifecycle.mergeAll([{ id: "incoming", title: "Incoming", draft: "incoming", createdAt: 1, updatedAt: 1, wordCount: 1, snapshots: [] }]);
+  assert.equal(second.lifecycle.getSnapshot().saveStatus, "saving");
+  assert.equal(second.lifecycle.hasPendingWrites(), true);
+  await second.lifecycle.flush();
+});
+
+test("a successful direct deletion retry clears the resolved error", async () => {
+  class FailRemoveBackend extends MemoryDocumentBackend {
+    failing = true;
+    async remove(id) {
+      if (this.failing) throw new Error("storage blocked");
+      return super.remove(id);
+    }
+  }
+  const backend = new FailRemoveBackend();
+  const { lifecycle } = await makeSaveStatusLifecycle(backend);
+  const victim = lifecycle.getActive();
+  lifecycle.createNew("Keeper", "keeper");
+  await lifecycle.flush();
+  assert.equal((await lifecycle.remove(victim.id)).ok, false);
+  assert.equal(lifecycle.getSnapshot().saveStatus, "error");
+
+  backend.failing = false;
+  assert.equal((await lifecycle.retryDeletions()).ok, true);
+  assert.equal(lifecycle.getSnapshot().saveStatus, "saved");
+  assert.equal(lifecycle.hasPendingDeletions(), false);
+});

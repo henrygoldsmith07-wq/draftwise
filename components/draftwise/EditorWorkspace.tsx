@@ -102,7 +102,7 @@ interface EditorWorkspaceProps {
   onToggleFocusMode: () => void;
   onNewDocument: () => void;
   onClearDocument: () => void;
-  onRestoreSample: () => void;
+  onLoadSample: () => void;
   onOpenShortcuts: () => void;
   onOpenSettings: () => void;
   onSelectRange?: (start: number, end: number) => void;
@@ -258,7 +258,7 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
           </div>
           <div className="heading-actions">
             <Button variant="outline" size="sm" onClick={props.onNewDocument}><FileText size={14} /> New</Button>
-            <Button variant="outline" size="sm" onClick={props.onRestoreSample}><RotateCw size={14} /> Sample</Button>
+            <Button variant="outline" size="sm" onClick={props.onLoadSample} aria-label="New sample in a new document, keeping this draft" title="Open the sample without changing this draft"><RotateCw size={14} aria-hidden="true" /> New sample</Button>
             <Button size="sm" onClick={props.onAcceptAll} disabled={!props.visibleIssues.some(hasActionableReplacement)}><CheckCheck size={14} /> {props.filter === "all" ? "Accept all" : "Accept visible"}</Button>
           </div>
         </div>

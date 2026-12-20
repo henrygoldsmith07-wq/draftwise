@@ -1253,6 +1253,12 @@ export default function Home() {
         }
         return;
       }
+      // Conflict recovery is an explicit choice. Neither Draftwise history nor
+      // the browser's native undo may change the draft behind the comparison.
+      if (conflictOpen && modifier && (event.key.toLowerCase() === "z" || event.key.toLowerCase() === "y")) {
+        event.preventDefault();
+        return;
+      }
       // Undo/redo inside the editor is Draftwise's per-document history. The
       // browser's native textarea undo must be suppressed: it mutates a
       // controlled value outside React state and would corrupt the document.

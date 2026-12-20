@@ -26,11 +26,21 @@ async function createDocument(page, title, text) {
   // A plain click, not forced: it retries across the re-renders analysis
   // causes, where a forced single-shot click can land on a detached node
   // and silently navigate nowhere.
-  await page.getByRole("button", { name: "Documents" }).click();
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await waitForAppReady(page);
-  await page.getByRole("button", { name: "New document" }).click();
+  const newButton = page.getByRole("button", { name: "New document", exact: true });
+  await expect(newButton).toBeVisible({ timeout: 30_000 });
+  await newButton.click();
+  const dialog = page.getByRole("dialog", { name: "New document" });
+  await expect(editor(page).or(dialog)).toBeVisible({ timeout: 30_000 });
+  const titledInDialog = await dialog.isVisible();
+  if (titledInDialog) {
+    await dialog.getByLabel("Document title").fill(title);
+    await dialog.getByRole("button", { name: "Create document" }).click();
+  }
   await expect(editor(page)).toBeVisible({ timeout: 30_000 });
-  await titleInput(page).fill(title);
+  await expect(dialog).toHaveCount(0);
+  if (!titledInDialog) await titleInput(page).fill(title);
   await editor(page).fill(text);
   // The export reads live state but the replace flow reloads from storage,
   // so every document asserted after a reload must be confirmed persisted.

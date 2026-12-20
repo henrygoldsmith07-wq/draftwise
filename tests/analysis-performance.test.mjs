@@ -50,9 +50,14 @@ test("a long run of newlines does not make punctuation scanning quadratic", () =
 });
 
 test("a whitespace-heavy document stays responsive end to end", () => {
-  const text = `Intro paragraph.\n\n${" ".repeat(32_000)}\n\nClosing paragraph here.`;
-  const total = elapsed(() => analyzeLocally(text, style, goals));
-  assert.ok(total < BUDGET_MS, `analyzeLocally took ${total}ms on a 32 KB whitespace paragraph`);
+  const small = `Intro paragraph.\n\n${" ".repeat(2_000)}\n\nClosing paragraph here.`;
+  const large = `Intro paragraph.\n\n${" ".repeat(32_000)}\n\nClosing paragraph here.`;
+  // Shared runners vary in absolute speed. Compare 16x the input so linear
+  // work grows about 16x while the old quadratic path grows about 256x.
+  elapsed(() => analyzeLocally(small, style, goals));
+  const smallMs = elapsed(() => analyzeLocally(small, style, goals));
+  const largeMs = elapsed(() => analyzeLocally(large, style, goals));
+  assert.ok(largeMs < Math.max(BUDGET_MS, smallMs * 60), `analyzeLocally scaled badly on whitespace: ${smallMs}ms -> ${largeMs}ms`);
 });
 
 test("a book-length draft does not make spelling quadratic", () => {

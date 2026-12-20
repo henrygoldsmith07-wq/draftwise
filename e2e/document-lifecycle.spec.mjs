@@ -22,15 +22,27 @@ async function openApp(page) {
 }
 
 async function newDocument(page) {
-  await page.getByRole("button", { name: "Documents" }).click({ force: true });
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await waitForAppReady(page);
-  await page.getByRole("button", { name: "New document" }).click();
+  const newButton = page.getByRole("button", { name: "New document", exact: true });
+  await expect(newButton).toBeVisible();
+  await newButton.click();
+  const dialog = page.getByRole("dialog", { name: "New document" });
+  await expect(editor(page).or(dialog)).toBeVisible({ timeout: 30_000 });
+  if (await dialog.isVisible()) {
+    await dialog.getByRole("button", { name: "Create document" }).click();
+  }
+  await expect(editor(page)).toBeVisible({ timeout: 30_000 });
+  await expect(dialog).toHaveCount(0);
 }
 
 async function openDocumentByTitle(page, title) {
-  await page.getByRole("button", { name: "Documents" }).click({ force: true });
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await waitForAppReady(page);
-  await page.locator(".document-card-main", { hasText: title }).first().click();
+  const card = page.locator(".document-card-main", { hasText: title }).first();
+  await expect(card).toBeVisible();
+  await card.click();
+  await expect(editor(page)).toBeVisible();
 }
 
 test.beforeEach(async ({ page }) => {
@@ -40,7 +52,7 @@ test.beforeEach(async ({ page }) => {
 test("new document cancel closes without creating a draft, and create still works", async ({ page }) => {
   await editor(page).fill("Existing draft stays put.");
   await titleInput(page).fill("Existing draft");
-  await page.getByRole("button", { name: "Documents" }).click({ force: true });
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await waitForAppReady(page);
   await expect(page.locator(".document-card-title").first()).toBeVisible();
   const initialTitles = await page.locator(".document-card-title").allTextContents();
@@ -49,17 +61,18 @@ test("new document cancel closes without creating a draft, and create still work
   await page.getByRole("button", { name: "New document" }).click();
   const dialog = page.getByRole("dialog", { name: "New document" });
   await expect(dialog).toBeVisible();
-  await page.getByLabel("Document title").fill("Must not be created");
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.getByLabel("Document title").fill("Must not be created");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 
   await expect(dialog).toHaveCount(0);
   await expect(page.locator(".document-card-title")).toHaveCount(initialTitles.length);
   await expect(page.locator(".document-card-title", { hasText: "Must not be created" })).toHaveCount(0);
 
   // The same dialog still submits normally when the writer chooses Create.
-  await page.getByRole("button", { name: "New document" }).click();
-  await page.getByLabel("Document title").fill("Created after cancel");
-  await page.getByRole("button", { name: "Create document" }).click();
+  await page.getByRole("button", { name: "New document", exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Document title").fill("Created after cancel");
+  await dialog.getByRole("button", { name: "Create document" }).click();
   await expect(editor(page)).toBeVisible();
   await expect(titleInput(page)).toHaveValue("Created after cancel");
 });
@@ -104,9 +117,10 @@ test("library search finds a phrase in the middle of a draft", async ({ page }) 
   await titleInput(page).fill("Long draft");
   await page.waitForTimeout(700);
 
-  await page.getByRole("button", { name: "Documents" }).click({ force: true });
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await waitForAppReady(page);
   const search = page.getByLabel("Search documents");
+  await expect(search).toBeVisible();
 
   // The phrase is past the card's opening excerpt, which is all the dashboard
   // used to look at.
@@ -154,7 +168,7 @@ test("rename persists across reload and dashboard", async ({ page }) => {
   // On a resumed session this is a no-op: the app is already writing.
   await page.getByRole("button", { name: "Write", exact: true }).click();
   await expect(titleInput(page)).toHaveValue("Renamed Document");
-  await page.getByRole("button", { name: "Documents" }).click({ force: true });
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await expect(page.locator(".document-card-title", { hasText: "Renamed Document" })).toBeVisible();
 });
 
@@ -186,7 +200,7 @@ test("version history: checkpoint, edit, preview, restore keeps both versions", 
   await page.waitForTimeout(700);
   await editor(page).fill("Version two content, revised.");
 
-  await page.getByRole("button", { name: "Documents" }).click({ force: true });
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await waitForAppReady(page);
   await page.getByRole("button", { name: /Version history for Versioned/u }).click();
   await waitForAppReady(page);
@@ -219,7 +233,7 @@ test("version preview nested restore confirmation keeps keyboard focus contained
   await page.waitForTimeout(700);
   await editor(page).fill("Version two content, revised.");
 
-  await page.getByRole("button", { name: "Documents" }).click({ force: true });
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await waitForAppReady(page);
   await page.getByRole("button", { name: /Version history for Keyboard versioned/u }).click();
   await waitForAppReady(page);
@@ -259,7 +273,7 @@ test("delete: deleting a document never resurrects it after reload", async ({ pa
   await editor(page).fill("Survivor content.");
   await titleInput(page).fill("Survivor");
 
-  await page.getByRole("button", { name: "Documents" }).click({ force: true });
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await waitForAppReady(page);
   await page.getByRole("button", { name: "Delete Doomed" }).click();
   await page.getByRole("button", { name: "Confirm delete" }).click();
@@ -270,7 +284,7 @@ test("delete: deleting a document never resurrects it after reload", async ({ pa
   // Fresh installs open on the documents dashboard, so step into the editor.
   // On a resumed session this is a no-op: the app is already writing.
   await page.getByRole("button", { name: "Write", exact: true }).click();
-  await page.getByRole("button", { name: "Documents" }).click({ force: true });
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await waitForAppReady(page);
   await expect(page.locator(".document-card-title", { hasText: "Doomed" })).toHaveCount(0);
   await expect(page.locator(".document-card-title", { hasText: "Survivor" })).toBeVisible();
@@ -283,17 +297,17 @@ test("delete the active document moves the editor to a real document", async ({ 
   await editor(page).fill("Second document body.");
   await titleInput(page).fill("Second");
 
-  await page.getByRole("button", { name: "Documents" }).click({ force: true });
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await waitForAppReady(page);
   await page.getByRole("button", { name: "Delete Second" }).click();
   await page.getByRole("button", { name: "Confirm delete" }).click();
-  await page.getByRole("button", { name: "Write" }).click({ force: true });
+  await page.getByRole("button", { name: "Write", exact: true }).click();
   await waitForAppReady(page);
   await expect(editor(page)).toHaveValue("First document body.");
 });
 
 test("import markdown, edit, and reload keeps the imported document", async ({ page }) => {
-  await page.getByRole("button", { name: "Documents" }).click({ force: true });
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
   await waitForAppReady(page);
   await page.setInputFiles(".dashboard-import input", {
     name: "imported-notes.md",

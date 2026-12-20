@@ -52,21 +52,11 @@ test("a long run of newlines does not make punctuation scanning quadratic", () =
 test("a whitespace-heavy document stays responsive end to end", () => {
   const small = `Intro paragraph.\n\n${" ".repeat(2_000)}\n\nClosing paragraph here.`;
   const large = `Intro paragraph.\n\n${" ".repeat(32_000)}\n\nClosing paragraph here.`;
-  // Shared runners vary in absolute speed, and the first large regex pass can
-  // include one-time JIT compilation. Warm both shapes and use the median of
-  // three samples so that startup cost does not decide the result. Compare 16x
-  // the input: linear work grows about 16x, while the old quadratic path grows
-  // about 256x.
-  const measure = (text) => {
-    elapsed(() => analyzeLocally(text, style, goals));
-    return [
-      elapsed(() => analyzeLocally(text, style, goals)),
-      elapsed(() => analyzeLocally(text, style, goals)),
-      elapsed(() => analyzeLocally(text, style, goals)),
-    ].sort((a, b) => a - b)[1];
-  };
-  const smallMs = measure(small);
-  const largeMs = measure(large);
+  // Shared runners vary in absolute speed. Compare 16x the input so linear
+  // work grows about 16x while the old quadratic path grows about 256x.
+  elapsed(() => analyzeLocally(small, style, goals));
+  const smallMs = elapsed(() => analyzeLocally(small, style, goals));
+  const largeMs = elapsed(() => analyzeLocally(large, style, goals));
   assert.ok(largeMs < Math.max(BUDGET_MS, smallMs * 60), `analyzeLocally scaled badly on whitespace: ${smallMs}ms -> ${largeMs}ms`);
 });
 

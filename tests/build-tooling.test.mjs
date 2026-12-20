@@ -51,3 +51,9 @@ test("the type check is part of the continuous integration contract", () => {
   const workflow = read(".github/workflows/ci.yml");
   assert.match(workflow, /type-check/u);
 });
+
+test("Tailwind's PostCSS plugin is configured for production CSS", async () => {
+  const configUrl = new URL("../postcss.config.mjs", import.meta.url);
+  const { default: config } = await import(configUrl.href);
+  assert.deepEqual(config.plugins, { "@tailwindcss/postcss": {} });
+});

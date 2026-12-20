@@ -123,9 +123,18 @@ export function CommandPalette({ open, onOpenChange, theme, commands, onRun }: C
             onKeyDown={handleKeyDown}
           />
 
+          {/* The empty-state announcement lives in this always-mounted region
+              rather than inside the conditionally rendered visible paragraph:
+              a live region that mounts with text already inside is not
+              reliably announced. The visible paragraph is aria-hidden because
+              this region speaks the same message. The region sits outside the
+              listbox, which may only contain option and group children. */}
+          <p className="sr-only" role="status" aria-live="polite">
+            {displayCommands.length === 0 ? "No matching commands." : ""}
+          </p>
           <div className="palette-groups" id={listId} role="listbox" aria-label="Commands">
             {displayCommands.length === 0 ? (
-              <p className="palette-empty" role="status">No matching commands.</p>
+              <p className="palette-empty" aria-hidden="true">No matching commands.</p>
             ) : groups.map((group) => (
               <div className="palette-group" role="group" aria-label={group.group} key={group.group}>
                 <div className="palette-group-title" aria-hidden="true">{group.group}</div>

@@ -248,7 +248,7 @@ test("version restore preserves state on failure and clears transient review sta
 
 test("save shortcut is gated by every open dialog", async () => {
   const page = await readFile(pageUrl, "utf8");
-  assert.match(page, /const dialogOpen = settingsOpen \|\| shortcutsOpen \|\| newDraftOpen \|\| clearDataOpen \|\| paletteOpen \|\| findOpen \|\| conflictOpen;/u);
+  assert.match(page, /const dialogOpen = settingsOpen \|\| shortcutsOpen \|\| newDraftOpen \|\| clearDataOpen \|\| clearDocumentOpen \|\| paletteOpen \|\| findOpen \|\| conflictOpen;/u);
   const save = page.match(/if \(modifier && event\.key\.toLowerCase\(\) === "s"\) \{([\s\S]*?)\n      \}/u);
   assert.ok(save, "the save shortcut branch should exist");
   assert.match(save[1], /event\.preventDefault\(\);/u,
@@ -308,9 +308,22 @@ test("help shortcut cannot stack over a dialog or rewrite preview", async () => 
   assert.ok(branch, "the help shortcut should use the shared context guard");
   assert.match(branch[1], /event\.preventDefault\(\);/u);
   assert.match(branch[1], /setShortcutsOpen\(true\);/u);
-  assert.match(page, /const dialogOpen = settingsOpen \|\| shortcutsOpen \|\| newDraftOpen \|\| clearDataOpen \|\| paletteOpen \|\| findOpen \|\| conflictOpen;/u);
+  assert.match(page, /const dialogOpen = settingsOpen \|\| shortcutsOpen \|\| newDraftOpen \|\| clearDataOpen \|\| clearDocumentOpen \|\| paletteOpen \|\| findOpen \|\| conflictOpen;/u);
   assert.doesNotMatch(overlay, /anywhere to open this dialog again/u);
   assert.match(overlay, /outside a text field, dialog, or rewrite preview/u);
+});
+
+test("review shortcuts stand down whenever a dialog owns the keyboard", async () => {
+  const page = await readFile(pageUrl, "utf8");
+  assert.match(
+    page,
+    /const reviewAction = view === "write" && !rewritePreview && !dialogOpen \? reviewActionForKey\(event\) : null;/u,
+    "single-finding review must use the shared modal state, not only the event target",
+  );
+  const acceptAll = page.match(/acceptAllKeyAllowed\(event, \{([^}]+)\}\)/u);
+  assert.ok(acceptAll, "the bulk-review guard should remain wired");
+  assert.match(acceptAll[1], /(?:^|,\s*)dialogOpen\s*(?:,|$)/u,
+    "bulk accept must receive the same modal state as the other dialog-owned shortcuts");
 });
 
 test("rewrite preview Escape cannot fire behind an open dialog", async () => {
@@ -323,7 +336,7 @@ test("rewrite preview Escape cannot fire behind an open dialog", async () => {
   assert.ok(branch, "the preview Escape should use the shared context guard");
   assert.match(branch[1], /cancelRewrite\(\);/u);
   assert.match(branch[1], /return;/u);
-  assert.match(page, /const dialogOpen = settingsOpen \|\| shortcutsOpen \|\| newDraftOpen \|\| clearDataOpen \|\| paletteOpen \|\| findOpen \|\| conflictOpen;/u);
+  assert.match(page, /const dialogOpen = settingsOpen \|\| shortcutsOpen \|\| newDraftOpen \|\| clearDataOpen \|\| clearDocumentOpen \|\| paletteOpen \|\| findOpen \|\| conflictOpen;/u);
 });
 
 test("rewrite preview derives a visible stale pause from the current draft", async () => {

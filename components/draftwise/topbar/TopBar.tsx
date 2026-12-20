@@ -9,6 +9,8 @@ interface TopBarProps {
   draftTitle: string;
   savedLabel: string;
   saveError?: string | null;
+  documentSaveFailure?: string | null;
+  memoryOnlyWarning?: string | null;
   onSaveTitle: (title: string) => void;
   onOpenSettings: () => void;
   onResolveConflict?: () => void;
@@ -22,6 +24,8 @@ export function TopBar({
   draftTitle, 
   savedLabel, 
   saveError,
+  documentSaveFailure,
+  memoryOnlyWarning,
   onSaveTitle,
   onOpenSettings,
   onResolveConflict,
@@ -63,8 +67,10 @@ export function TopBar({
           }}
         />
         {/* Announce failures only. Including savedLabel would speak
-            "Saving… / Saved locally" on every keystroke burst. */}
-        <span className="sr-only" role="status" aria-live="polite">{saveError ?? ""}</span>
+            "Saving… / Saved locally" on every keystroke burst. The document
+            store's own failure and the memory-only storage warning join the
+            same region, each once per episode. */}
+        <span className="sr-only" role="status" aria-live="polite">{[saveError, documentSaveFailure, memoryOnlyWarning].filter(Boolean).join(" ")}</span>
       </div>
       
       <div className="topbar-actions">

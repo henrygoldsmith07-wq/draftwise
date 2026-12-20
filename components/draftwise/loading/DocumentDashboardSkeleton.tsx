@@ -9,11 +9,11 @@
  * into the same layout instead of jumping when it replaces this skeleton.
  */
 export function DocumentDashboardSkeleton() {
+  // The loading announcement lives in the page's always-mounted status
+  // region: a live region that mounts with text already inside, as this
+  // conditionally rendered skeleton would, is not reliably announced.
   return (
     <>
-      <p className="sr-only" role="status" aria-live="polite">
-        Loading your drafts…
-      </p>
       <section className="full-view" aria-busy="true" aria-label="Document library">
         <div className="full-view-heading">
           <div>

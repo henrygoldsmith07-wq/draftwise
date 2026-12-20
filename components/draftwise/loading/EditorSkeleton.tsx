@@ -10,11 +10,11 @@
  * shimmer lines instead of a bare textarea.
  */
 export function EditorSkeleton() {
+  // The loading announcement lives in the page's always-mounted status
+  // region: a live region that mounts with text already inside, as this
+  // conditionally rendered skeleton would, is not reliably announced.
   return (
     <>
-      <p className="sr-only" role="status" aria-live="polite">
-        Loading your editor…
-      </p>
       <div className="workspace-grid" role="region" aria-busy="true" aria-label="Editor workspace">
         <section className="editor-column" aria-hidden="true">
           <div className="workspace-heading">

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ChangeEvent } from "react";
+import type { ChangeEvent, KeyboardEvent } from "react";
 import { useId, useState } from "react";
 import {
   ArrowDown,
@@ -27,6 +27,8 @@ import { ReadAloudControls } from "@/components/draftwise/ReadAloudControls";
 import { DocumentOverview, SuppressedFindings } from "@/components/draftwise/DocumentOverview";
 import { RewritePreview } from "@/components/draftwise/RewritePreview";
 import { hasActionableReplacement } from "@/lib/issue-actions";
+import { canRequestClearDocument } from "@/lib/clear-document";
+import { radioGroupFocusIndex } from "@/lib/radio-group";
 import { hasCustomRewriteInstruction, rewriteActionsFor } from "@/lib/rewrite-actions";
 import { type CategoryFilter, type SuggestionState, TIER_DESCRIPTIONS, TIER_LABELS, type TierFilter } from "@/lib/suggestions";
 import type { AnalysisResult, Dialect, PrioritisedIssue, StylePreferences, WritingGoals, WritingIssue } from "@/packages/types/src";
@@ -107,6 +109,9 @@ interface EditorWorkspaceProps {
   onOpenSettings: () => void;
   onSelectRange?: (start: number, end: number) => void;
 }
+
+// This order matches the three tier buttons and the All button below.
+const urgencyFilterValues = ["fix-first", "improve", "optional", "all"] as const;
 
 const audienceOptions = [
   { value: "general", label: "General" },
@@ -233,6 +238,7 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
   // text that is spoken cannot drift from the text on screen.
   const readAloud = useReadAloud({ text: props.draft, dialect: props.dialect });
   const readAloudReasonId = useId();
+  const clearDocumentReasonId = useId();
   const hasReadAloudText = props.draft.trim().length > 0;
   const readAloudReason = readAloudAvailabilityReason({
     supported: readAloud.supported,
@@ -245,6 +251,27 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
       ? "Strong foundation"
       : "A few useful changes";
   const customInstructionReady = hasCustomRewriteInstruction(props.customInstruction);
+  const clearDocumentAvailable = canRequestClearDocument(props.loading, props.draft);
+  const clearDocumentReason = props.loading
+    ? "Wait for the draft to load before clearing it."
+    : props.draft.length === 0
+      ? "The draft is already empty."
+      : null;
+  const handleUrgencyFilterKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Modified arrows keep their existing app-level review behavior.
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=\"radio\"]"));
+    const currentIndex = buttons.indexOf(event.target as HTMLButtonElement);
+    const nextIndex = radioGroupFocusIndex(event.key, currentIndex, buttons.length);
+    if (nextIndex === null) return;
+    const nextButton = buttons[nextIndex];
+    const nextFilter = urgencyFilterValues[nextIndex];
+    if (!nextButton || !nextFilter) return;
+    event.preventDefault();
+    event.stopPropagation();
+    props.onFilterChange(nextFilter);
+    nextButton.focus({ preventScroll: true });
+  };
   return (
     <div className={`workspace-grid ${props.focusMode ? "is-focus-mode" : ""}`}>
       {/* Review announcements have one owner: page.tsx renders
@@ -356,7 +383,17 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
                   : <><span className="status-check" aria-hidden="true"><Check size={11} /></span> <span className="sr-only">{props.analysisStatusLabel}</span></>}
               </span>
               <Button variant="ghost" size="icon-xs" aria-label="Open editor shortcuts" onClick={props.onOpenShortcuts}><Keyboard size={16} /></Button>
-              <Button variant="ghost" size="icon-xs" aria-label="Clear document" onClick={props.onClearDocument}><Trash2 size={16} /></Button>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Clear document"
+                aria-describedby={clearDocumentReason ? clearDocumentReasonId : undefined}
+                disabled={!clearDocumentAvailable}
+                title={clearDocumentReason ?? "Clear the text in this draft"}
+                onClick={props.onClearDocument}
+                type="button"
+              ><Trash2 size={16} aria-hidden="true" /></Button>
+              <span id={clearDocumentReasonId} className="sr-only">{clearDocumentReason ?? ""}</span>
               <Button variant="ghost" size="icon-xs" aria-label="Open settings" onClick={props.onOpenSettings}><Settings2 size={16} /></Button>
             </div>
           </div>
@@ -424,13 +461,14 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
                 aria-valid-attr-value violation. role="radiogroup" describes what
                 the control actually is, and each option reports its own checked
                 state rather than implying a hidden panel. */}
-            <div className="issue-tabs-list" role="radiogroup" aria-label="Filter suggestions by urgency">
+            <div className="issue-tabs-list" role="radiogroup" aria-label="Filter suggestions by urgency" onKeyDown={handleUrgencyFilterKeyDown}>
               {(["fix-first", "improve", "optional"] as const).map((value) => (
                 <button
                   key={value}
                   type="button"
                   role="radio"
                   aria-checked={props.filter === value}
+                  tabIndex={props.filter === value ? 0 : -1}
                   className={props.filter === value ? "issue-tab is-active" : "issue-tab"}
                   onClick={() => props.onFilterChange(value)}
                 >
@@ -441,6 +479,7 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
                 type="button"
                 role="radio"
                 aria-checked={props.filter === "all"}
+                tabIndex={props.filter === "all" ? 0 : -1}
                 className={props.filter === "all" ? "issue-tab is-active" : "issue-tab"}
                 onClick={() => props.onFilterChange("all")}
               >

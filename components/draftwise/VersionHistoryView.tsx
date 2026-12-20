@@ -105,23 +105,44 @@ export function VersionHistoryView({ document: document, onBack, onRestore, onDu
     setConfirmRestoreId(null);
     focusRestoreTrigger(returnFocusId);
   };
+  // Only one surface may own the inline confirmation. Opening or closing a
+  // preview clears a pending list confirmation, and choosing Restore in the
+  // list closes the preview first. This keeps one Cancel button and one
+  // document-level Escape listener for a checkpoint.
+  const togglePreview = (snapshotId: string) => {
+    setConfirmRestoreId(null);
+    setPreviewId(previewId === snapshotId ? null : snapshotId);
+  };
+  const requestListRestore = (snapshotId: string) => {
+    setPreviewId(null);
+    setConfirmRestoreId(snapshotId);
+  };
+  const dismissPreview = () => {
+    setConfirmRestoreId(null);
+    setPreviewId(null);
+  };
   const snapshots = [...document.snapshots].reverse();
   const preview = snapshots.find((snapshot) => snapshot.id === previewId) ?? null;
   // Computed inline rather than memoised: it only runs while a preview is open,
   // the diff is bounded and cheap for normal drafts, and React Compiler's
   // `preserve-manual-memoization` rule rejects the object-derived dependency.
   const diff = preview ? diffText(preview.text, document.draft) : null;
+  const diffSummary = diff ? describeDiff(diff) : "";
   // The preview is a real dialog: it traps Tab, closes on Escape, and hands
   // focus back to the Preview button it opened from. Its own inline restore
   // confirmation guards only Escape's close action; the trap stays armed so
   // Tab cannot leave the dialog and the opener is captured only once.
   const closePreview = useCallback(() => {
     if (confirmRestoreId !== null && confirmRestoreId === preview?.id) return;
+    setConfirmRestoreId(null);
     setPreviewId(null);
   }, [confirmRestoreId, preview?.id]);
   const previewDialogRef = useDialogFocusTrap<HTMLDivElement>(preview !== null, closePreview);
 
   return <section className="full-view">
+    {/* Keep the listener mounted while the preview is closed so opening one
+        changes its text instead of mounting a region that already has text. */}
+    <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{diffSummary}</span>
     <div className="full-view-heading">
       <div>
         <p className="eyebrow">Version history</p>
@@ -154,15 +175,15 @@ export function VersionHistoryView({ document: document, onBack, onRestore, onDu
             <span className="history-entry-excerpt">{excerptOf(snapshot.text)}</span>
           </div>
           <div className="history-entry-actions">
-            <Button size="sm" variant="ghost" aria-label={`${previewId === snapshot.id ? "Hide preview" : "Preview"} ${versionLabel(snapshot)}`} aria-expanded={previewId === snapshot.id} aria-controls={previewId === snapshot.id ? "version-preview-dialog" : undefined} onClick={() => setPreviewId(previewId === snapshot.id ? null : snapshot.id)}>{previewId === snapshot.id ? "Hide preview" : "Preview"}</Button>
-            {confirmRestoreId === snapshot.id ? (
+            <Button size="sm" variant="ghost" aria-label={`${previewId === snapshot.id ? "Hide preview" : "Preview"} ${versionLabel(snapshot)}`} aria-expanded={previewId === snapshot.id} aria-controls={previewId === snapshot.id ? "version-preview-dialog" : undefined} onClick={() => togglePreview(snapshot.id)}>{previewId === snapshot.id ? "Hide preview" : "Preview"}</Button>
+            {confirmRestoreId === snapshot.id && preview === null ? (
               <RestoreConfirmActions
                 label="Confirm restore"
                 onConfirm={() => { onRestore(snapshot); setConfirmRestoreId(null); }}
                 onCancel={() => cancelRestore(`restore-trigger-${snapshot.id}`)}
               />
             ) : (
-              <Button id={`restore-trigger-${snapshot.id}`} size="sm" variant="ghost" aria-label={`Restore ${versionLabel(snapshot)}`} onClick={() => setConfirmRestoreId(snapshot.id)}><RotateCcw size={13} /> Restore</Button>
+              <Button id={`restore-trigger-${snapshot.id}`} size="sm" variant="ghost" aria-label={`Restore ${versionLabel(snapshot)}`} onClick={() => requestListRestore(snapshot.id)}><RotateCcw size={13} /> Restore</Button>
             )}
             <Button size="sm" variant="ghost" aria-label={`Save as new: ${versionLabel(snapshot)}`} onClick={() => onDuplicateSnapshot(snapshot)}><Copy size={13} /> Save as new</Button>
           </div>
@@ -174,7 +195,7 @@ export function VersionHistoryView({ document: document, onBack, onRestore, onDu
       <div ref={previewDialogRef} id="version-preview-dialog" className="history-preview" role="dialog" tabIndex={-1} aria-label="Version preview">
         <div className="history-preview-header">
           <strong>{REASON_LABELS[preview.reason]} · {formatTimestamp(preview.createdAt)}</strong>
-          <button type="button" aria-label="Close preview" onClick={() => setPreviewId(null)}><X size={15} /></button>
+          <button type="button" aria-label="Close preview" onClick={dismissPreview}><X size={15} /></button>
         </div>
         <div className="history-preview-toolbar">
           {/* Buttons with aria-pressed rather than a tablist: these switch the
@@ -184,7 +205,7 @@ export function VersionHistoryView({ document: document, onBack, onRestore, onDu
             <Button size="sm" variant={comparison === "changes" ? "default" : "ghost"} aria-pressed={comparison === "changes"} onClick={() => setComparison("changes")}>Changes</Button>
             <Button size="sm" variant={comparison === "side-by-side" ? "default" : "ghost"} aria-pressed={comparison === "side-by-side"} onClick={() => setComparison("side-by-side")}>Side by side</Button>
           </div>
-          <span className="history-diff-summary" role="status">{diff ? describeDiff(diff) : ""}</span>
+          <span className="history-diff-summary" aria-hidden="true">{diffSummary}</span>
         </div>
         {diff && comparison === "changes" ? (
           diff.summary.changedBlocks === 0 ? (
@@ -218,7 +239,7 @@ export function VersionHistoryView({ document: document, onBack, onRestore, onDu
           </div>
         ) : null}
         <div className="history-preview-actions">
-          <Button size="sm" variant="ghost" onClick={() => setPreviewId(null)}>Back to current</Button>
+          <Button size="sm" variant="ghost" onClick={dismissPreview}>Back to current</Button>
           {confirmRestoreId === preview.id ? (
             <RestoreConfirmActions
               label="Confirm restore this version"
@@ -228,7 +249,7 @@ export function VersionHistoryView({ document: document, onBack, onRestore, onDu
           ) : (
             <Button id="restore-preview-trigger" size="sm" variant="outline" onClick={() => setConfirmRestoreId(preview.id)}><RotateCcw size={13} /> Restore this version</Button>
           )}
-          <Button size="sm" variant="ghost" onClick={() => { onDuplicateSnapshot(preview); setPreviewId(null); }}><Copy size={13} /> Save as new document</Button>
+          <Button size="sm" variant="ghost" onClick={() => { onDuplicateSnapshot(preview); dismissPreview(); }}><Copy size={13} /> Save as new document</Button>
         </div>
       </div>
     ) : null}

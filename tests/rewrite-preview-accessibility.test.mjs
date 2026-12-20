@@ -10,8 +10,14 @@ async function readPreview() {
 
 function statusMarkup(source) {
   return source.match(
-    /<p className="sr-only" role="status" aria-live="polite" aria-atomic="true">\{([\s\S]*?)\}<\/p>/u,
+    /<p ref=\{statusRegionRef\} className="sr-only" role="status" aria-live="polite" aria-atomic="true" \/>/u,
   );
+}
+
+function statusMessageExpression(source) {
+  const match = source.match(/const statusMessage =([\s\S]*?);\s*const statusRegionRef = useRef/u);
+  assert.ok(match, "the existing status wording should have one derived source");
+  return match[1];
 }
 
 test("rewrite preview keeps its interactive panel out of the polite live region", async () => {
@@ -24,7 +30,7 @@ test("rewrite preview keeps its interactive panel out of the polite live region"
     "the preview should remain a named region");
 
   const status = statusMarkup(source);
-  assert.ok(status, "a dedicated, always-mounted polite status should exist");
+  assert.ok(status, "a dedicated, empty polite status should exist while the preview is mounted");
   const statusEnd = status.index + status[0].length;
   assert.ok(statusEnd <= source.indexOf('<div className="rewrite-preview-header">'),
     "the status should be separate from the header and its close button");
@@ -43,9 +49,9 @@ test("rewrite preview keeps its interactive panel out of the polite live region"
 
 test("rewrite preview status describes loading, ready and validation without repeating errors", async () => {
   const source = await readPreview();
-  const status = statusMarkup(source);
-  assert.ok(status, "the dedicated status expression should exist");
-  const messageFor = new Function("preview", `"use strict"; return (${status[1]});`);
+  assert.ok(statusMarkup(source), "the empty dedicated status should exist");
+  const expression = statusMessageExpression(source);
+  const messageFor = new Function("preview", `"use strict"; return (${expression});`);
 
   assert.equal(messageFor({ loading: true }), "Drafting a rewrite preview…");
   assert.equal(

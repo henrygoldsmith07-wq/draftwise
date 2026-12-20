@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,6 +53,16 @@ export function FindReplaceDialog({
   onReplace,
   onReplaceAll,
 }: FindReplaceDialogProps) {
+  const statusRegionRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const region = statusRegionRef.current;
+    if (!region) return;
+    const next = open ? status : "";
+    // Commit the region empty first, then change its text. The equality guard
+    // avoids a duplicate mutation when React replays effects in development.
+    if (region.textContent !== next) region.textContent = next;
+  }, [open, status]);
+
   const replaceAllLabel = replaceAllCapped ? `Replace first ${MAX_FIND_MATCHES}` : "Replace all";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -117,7 +128,10 @@ export function FindReplaceDialog({
             </label>
           </div>
 
-          <p className="find-replace-status" role="status" aria-live="polite">{status}</p>
+          {/* Start empty so the initial match count is a change to an existing
+              region, not text arriving with a newly mounted live region. */}
+          <p ref={statusRegionRef} className="sr-only" role="status" aria-live="polite" aria-atomic="true" />
+          <p className="find-replace-status" aria-hidden="true">{status}</p>
           <p className="find-replace-hint">Enter finds the next match, Shift + Enter the previous one.</p>
           {replaceAllCapped ? (
             <p className="find-replace-hint" id="find-replace-limit">

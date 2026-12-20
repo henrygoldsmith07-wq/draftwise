@@ -229,6 +229,8 @@ test("version preview nested restore confirmation keeps keyboard focus contained
   const dialog = page.getByRole("dialog", { name: "Version preview" });
   await expect(dialog).toBeVisible();
   await page.getByRole("button", { name: "Restore this version", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(1);
+  await expect(page.locator(".history-entry .history-restore-confirm")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
 
   // Cancel is followed by Save as new document. One more Tab must wrap to the

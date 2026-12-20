@@ -40,23 +40,32 @@ test("nested Escape guards only the preview's own confirmation and later closes 
     "\n  }, [confirmRestoreId, preview?.id]);",
   );
   const previewStates = [];
+  const confirmationStates = [];
   const setPreviewId = (value) => { previewStates.push(value); };
+  const setConfirmRestoreId = (value) => { confirmationStates.push(value); };
   const runClosePreview = new Function(
     "confirmRestoreId",
     "preview",
+    "setConfirmRestoreId",
     "setPreviewId",
     `"use strict";\n${closeBody}`,
   );
   const preview = { id: "checkpoint" };
 
-  runClosePreview("checkpoint", preview, setPreviewId);
+  runClosePreview("checkpoint", preview, setConfirmRestoreId, setPreviewId);
   assert.deepEqual(previewStates, [], "the containing preview must stay open for its own active confirmation");
+  assert.deepEqual(confirmationStates, [], "the matching confirmation must remain mounted for its own Escape handler");
 
-  runClosePreview("another-list-entry", preview, setPreviewId);
-  runClosePreview(null, preview, setPreviewId);
+  runClosePreview("another-list-entry", preview, setConfirmRestoreId, setPreviewId);
+  runClosePreview(null, preview, setConfirmRestoreId, setPreviewId);
   assert.deepEqual(
     previewStates,
     [null, null],
     "an unrelated list confirmation or no confirmation must not disable normal preview close",
+  );
+  assert.deepEqual(
+    confirmationStates,
+    [null, null],
+    "a normal preview close must clear any stale confirmation state",
   );
 });

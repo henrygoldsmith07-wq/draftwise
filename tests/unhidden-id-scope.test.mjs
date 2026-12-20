@@ -116,8 +116,8 @@ test("opening another document clears held-back overrides when the text is ident
   assert.equal(documents.activeId, "doc-b");
   assert.equal(stateFor(firstDraft, { unhiddenIssueIds: overrides }).displayed.length, baseline.displayed.length);
   assert.match(open[2], /resetUnhidden/u, "the callback must declare its reset dependency");
-  assert.match(page, /onHistory=\{\(id\) => \{ openDocument\(id\); setView\("history"\); \}\}/u,
-    "the history entry route must use the same document transition");
+  assert.match(page, /onHistory=\{\(id\) => \{ if \(openDocument\(id\)\) setView\("history"\); \}\}/u,
+    "the history entry route must advance only after the same document transition succeeds");
 });
 
 test("duplicate, active-delete and snapshot routes clear held-back overrides", async () => {

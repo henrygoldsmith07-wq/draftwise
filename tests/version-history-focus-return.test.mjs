@@ -52,7 +52,7 @@ test("list and preview restore cancellations keep their own triggers and existin
 
   assert.ok(history.includes("onConfirm={() => { onRestore(snapshot); setConfirmRestoreId(null); }}"));
   assert.ok(history.includes("onConfirm={() => { onRestore(preview); setConfirmRestoreId(null); setPreviewId(null); }}"));
-  assert.ok(history.includes("onClick={() => setConfirmRestoreId(snapshot.id)}"));
+  assert.ok(history.includes("onClick={() => requestListRestore(snapshot.id)}"));
   assert.ok(history.includes("onClick={() => setConfirmRestoreId(preview.id)}"));
   assert.match(history, /cancelRef\.current\?\.focus\(\{ preventScroll: true \}\)/u);
   assert.match(history, /event\.key !== "Escape"/u);

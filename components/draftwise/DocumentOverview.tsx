@@ -6,7 +6,7 @@ import { useDialogFocusTrap } from "@/hooks/useDialogFocusTrap";
 import { buildDocumentOutline, summariseDocument } from "@/packages/grammar/src";
 import { SUPPRESSION_REASONS, describeSuppression } from "@/packages/grammar/src/prioritise.ts";
 import type { SuggestionReport, SuppressedFinding, WritingGoals, WritingIssue, WritingStats, StylePreferences } from "@/packages/types/src";
-import { SUPPRESSED_LIST_LIMIT, SUPPRESSED_PREVIEW_LIMIT, shouldShowSuppressedSearch, suppressedListWindow } from "@/lib/suppressed-list";
+import { SUPPRESSED_LIST_LIMIT, SUPPRESSED_PREVIEW_LIMIT, shouldShowSuppressedSearch, suppressedListWindow, suppressedMoreText } from "@/lib/suppressed-list";
 
 /**
  * Bulk dismissal is only worth offering above this many findings: below it,
@@ -208,6 +208,10 @@ export function SuppressedFindings({ suppressed, report, onSelectIssue, onDismis
     });
 
   const listWindow = suppressedListWindow(shown.length, visibleLimit);
+  // One wording source for the "Showing X of Y" line: the always-mounted
+  // screen-reader region and the visible paragraph render this same string,
+  // so the spoken and shown text cannot drift apart.
+  const suppressedMore = suppressedMoreText(visibleLimit, shown.length, needle, listWindow.atCap);
 
   // Confirming can remove the trigger and even the whole section when the
   // filtered set was small. Name the next logical focus target explicitly.
@@ -225,6 +229,13 @@ export function SuppressedFindings({ suppressed, report, onSelectIssue, onDismis
 
   return (
     <div className="suppressed-findings">
+      {/* The status region stays mounted even while the list is collapsed and
+          empty, matching the toast region: a screen reader only reliably
+          announces text inserted into a region that already exists. It speaks
+          only while the body is open, because a collapsed list shows no such
+          message. The visible paragraph below is aria-hidden because this
+          region already speaks the same words. */}
+      <span className="sr-only" role="status" aria-live="polite">{open ? suppressedMore : ""}</span>
       <button ref={toggleRef} type="button" className="suppressed-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <EyeOff size={13} aria-hidden="true" />
         {report.suppressedCount} finding{report.suppressedCount === 1 ? "" : "s"} held back
@@ -326,15 +337,7 @@ export function SuppressedFindings({ suppressed, report, onSelectIssue, onDismis
           ) : null}
           {listWindow.hasMore ? (
             <>
-              <p className="suppressed-more" role="status" aria-live="polite">
-                Showing {visibleLimit} of {shown.length}
-                {needle ? " matches" : " held back"}.{" "}
-                {listWindow.atCap
-                  ? `The list is capped at ${SUPPRESSED_LIST_LIMIT}. ${needle ? "Narrow the search" : "Search or filter by a reason"} to see the rest.`
-                  : needle
-                    ? "Narrow the search to see the rest."
-                    : "Search or filter by a reason to narrow the list."}
-              </p>
+              <p className="suppressed-more" aria-hidden="true">{suppressedMore}</p>
               {listWindow.atCap ? (
                 <button
                   type="button"

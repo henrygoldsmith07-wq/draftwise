@@ -594,6 +594,9 @@ export class DocumentLifecycle {
    * reload without the writer knowing.
    */
   remove(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!this.findById(id)) {
+      return Promise.resolve({ ok: false as const, error: "That document could not be found, so nothing was deleted." });
+    }
     this.pending.delete(id);
     // A removed document must never be persisted by a write still in flight.
     this.latest.delete(id);

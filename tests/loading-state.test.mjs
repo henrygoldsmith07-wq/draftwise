@@ -5,14 +5,20 @@ import test from "node:test";
 const skeletonUrl = new URL("../components/draftwise/loading/DocumentDashboardSkeleton.tsx", import.meta.url);
 const pageUrl = new URL("../app/page.tsx", import.meta.url);
 
-test("the dashboard skeleton exposes its loading status outside the busy placeholder", async () => {
+// A live region only reliably announces text inserted into a region that
+// already exists (the rule the Toast component documents). The skeletons
+// mount conditionally, so they must not carry a pre-filled status region of
+// their own; the page owns one always-mounted region whose text appears only
+// while a skeleton is on screen.
+const regionMarkup = '<div className="sr-only" role="status" aria-live="polite">{hydrated && shouldShowDashboardSkeleton ? "Loading your drafts…" : hydrated && shouldShowEditorSkeleton ? "Loading your editor…" : ""}</div>';
+
+test("the dashboard skeleton leaves loading announcements to the always-mounted page region", async () => {
   const skeleton = await readFile(skeletonUrl, "utf8");
   const page = await readFile(pageUrl, "utf8");
 
-  assert.match(
-    skeleton,
-    /<p className="sr-only" role="status" aria-live="polite">\s*Loading your drafts…\s*<\/p>/u,
-    "the loading skeleton should give assistive technology a text status",
+  assert.ok(
+    !skeleton.includes('role="status"'),
+    "the conditionally mounted skeleton must not mount its own pre-filled live region",
   );
   assert.match(
     skeleton,
@@ -20,11 +26,20 @@ test("the dashboard skeleton exposes its loading status outside the busy placeho
     "the placeholder should remain busy and name the region being loaded",
   );
 
-  const statusPosition = skeleton.indexOf('role="status"');
-  const busyPosition = skeleton.indexOf('aria-busy="true"');
-  assert.ok(statusPosition >= 0 && statusPosition < busyPosition,
-    "the status must sit outside aria-busy so the busy state cannot delay its announcement");
+  const regionPosition = page.indexOf(regionMarkup);
+  assert.ok(
+    regionPosition >= 0,
+    "the page should own one always-mounted loading status region carrying both loading messages",
+  );
+  const splashPosition = page.indexOf("{shouldShowSplash ? (");
+  assert.ok(
+    splashPosition >= 0 && regionPosition < splashPosition,
+    "the loading region must sit outside the splash/skeleton conditional so it exists before its text arrives",
+  );
 
-  assert.match(page, /shouldShowDashboardSkeleton \? \(\s*<DocumentDashboardSkeleton \/>/u,
-    "the app should use this skeleton during the dashboard loading journey");
+  assert.match(
+    page,
+    /shouldShowDashboardSkeleton \? \(\s*<DocumentDashboardSkeleton \/>/u,
+    "the app should use this skeleton during the dashboard loading journey",
+  );
 });

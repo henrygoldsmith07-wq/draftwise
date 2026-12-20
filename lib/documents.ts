@@ -197,6 +197,14 @@ export function documentMatchesQuery(document: Pick<StoredDocument, "title" | "d
     || document.draft.toLocaleLowerCase().includes(needle);
 }
 
+/** Brief search completion text that assistive technology can announce without focus moving. */
+export function documentSearchStatus(loading: boolean, hasSearch: boolean, resultCount: number) {
+  if (loading || !hasSearch) return "";
+  if (resultCount === 0) return "No documents match your search.";
+  if (resultCount === 1) return "1 document matches your search.";
+  return `${resultCount} documents match your search.`;
+}
+
 const EXCERPT_RADIUS = 70;
 
 /**

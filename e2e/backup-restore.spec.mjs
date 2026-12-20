@@ -52,7 +52,7 @@ async function exportBackup(page, outputPath) {
   await page.getByRole("button", { name: "Export backup" }).click();
   const download = await downloadPromise;
   await download.saveAs(outputPath);
-  await expect(page.getByText(/Backup exported:/u)).toBeVisible();
+  await expect(page.getByText(/Backup download started:/u)).toBeVisible();
 }
 
 async function restoreBackupFile(page, filePath) {

@@ -201,7 +201,7 @@ test("the announcement falls back to the category when there is no title", () =>
  * write view, standing down wherever the review keys stand down.
  */
 
-const writeView = { inWriteView: true, rewritePreviewOpen: false, conflictOpen: false };
+const writeView = { inWriteView: true, rewritePreviewOpen: false, conflictOpen: false, dialogOpen: false };
 const bodyTarget = { tagName: "BODY", getAttribute: () => null, closest: () => null };
 const buttonTarget = { tagName: "BUTTON", getAttribute: () => null, closest: () => null };
 const titleInputTarget = { tagName: "INPUT", getAttribute: () => null, closest: () => null };
@@ -228,9 +228,11 @@ test("bulk accept never fires outside the write view", () => {
   assert.equal(acceptAllKeyAllowed(ctrlShiftEnter(titleInputTarget), outsideWriteView), false);
 });
 
-test("bulk accept stands down during a rewrite preview or a pending conflict", () => {
+test("bulk accept stands down during a rewrite preview, conflict, or any dialog", () => {
   assert.equal(acceptAllKeyAllowed(ctrlShiftEnter(bodyTarget), { ...writeView, rewritePreviewOpen: true }), false);
   assert.equal(acceptAllKeyAllowed(ctrlShiftEnter(bodyTarget), { ...writeView, conflictOpen: true }), false);
+  assert.equal(acceptAllKeyAllowed(ctrlShiftEnter(bodyTarget), { ...writeView, dialogOpen: true }), false);
+  assert.equal(acceptAllKeyAllowed(ctrlShiftEnter(null), { ...writeView, dialogOpen: true }), false);
 });
 
 test("bulk accept requires the shifted binding, so it cannot collide with single accept", () => {

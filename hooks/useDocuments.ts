@@ -116,6 +116,8 @@ export function useDocuments(seed: DocumentsSeed, ready = true, preferredActiveI
     hydrated: state.hydrated,
     saveStatus: state.saveStatus as DocumentSaveStatus,
     storageMode: state.storageMode,
+    documentSaveFailure: state.documentSaveFailure,
+    memoryOnlyWarning: state.memoryOnlyWarning,
     crossTabConflict: state.crossTabConflict,
     pendingConflicts: state.pendingConflicts,
     pendingConflict: state.pendingConflict,

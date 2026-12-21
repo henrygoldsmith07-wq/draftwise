@@ -1458,46 +1458,11 @@ export default function Home() {
       ? `Another tab has newer text in ${documents.pendingConflicts.length} drafts — your versions are kept; save your choice`
       : "Another tab has newer text — your version is kept; save your choice"
     : savedLabel;
-  // The document store's own save failure changed only the visible label,
-  // while the workspace saveError already reaches TopBar's polite live
-  // region. Announce the document failure too, but once per episode: a
-  // retry burst flickers saving/error on every debounced flush, and
-  // re-speaking the same failure on each flicker would talk over the
-  // writer's typing. A successful flush ends the episode and rearms it.
-  const [documentSaveFailure, setDocumentSaveFailure] = useState<string | null>(null);
-  const documentSaveFailureSpoken = useRef(false);
-  useEffect(() => {
-    if (documents.saveStatus === "error") {
-      if (!documentSaveFailureSpoken.current) {
-        documentSaveFailureSpoken.current = true;
-        setDocumentSaveFailure("Could not save this draft locally. Your text is still here; we'll retry.");
-      }
-    } else if (documents.saveStatus === "saved") {
-      documentSaveFailureSpoken.current = false;
-      setDocumentSaveFailure(null);
-    }
-  }, [documents.saveStatus]);
-  // Memory-only storage changed only the visible label: a memory-tier write
-  // reports "saved", so the top bar's failure region stayed silent while the
-  // drafts stopped surviving the tab. Announce the tier once per episode,
-  // mirroring the visible label. Gated on documents.hydrated: the store loads
-  // only after the workspace has hydrated, so TopBar's mounted region already
-  // exists when the text is set, and the pre-load label stays "Loading local
-  // draft…" rather than warning about a tier nobody has written to yet.
-  const [memoryOnlyWarning, setMemoryOnlyWarning] = useState<string | null>(null);
-  const memoryOnlyWarningSpoken = useRef(false);
-  useEffect(() => {
-    if (!documents.hydrated) return;
-    if (documents.storageMode === "memory") {
-      if (!memoryOnlyWarningSpoken.current) {
-        memoryOnlyWarningSpoken.current = true;
-        setMemoryOnlyWarning("Storage unavailable. Changes are kept only until this tab closes.");
-      }
-    } else if (memoryOnlyWarningSpoken.current) {
-      memoryOnlyWarningSpoken.current = false;
-      setMemoryOnlyWarning(null);
-    }
-  }, [documents.storageMode, documents.hydrated]);
+  // Announcement episodes belong to the lifecycle's external snapshot, not
+  // mirrored React state. The tracker keeps retry flicker from re-speaking a
+  // failure and gates the memory warning on hydration, without effect cascades.
+  const documentSaveFailure = documents.documentSaveFailure;
+  const memoryOnlyWarning = documents.memoryOnlyWarning;
   const providerConfigured = Boolean(workspace.provider.apiKey.trim() && workspace.provider.baseUrl.trim() && workspace.provider.model.trim());
   const analysisStatusLabel = getAiReviewStatus(analysis.aiCoverage, workspace.aiEnabled, providerConfigured, analysisState.status);
 

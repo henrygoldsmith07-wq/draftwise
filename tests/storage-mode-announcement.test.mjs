@@ -1,29 +1,27 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { MemoryDocumentBackend } from "../lib/documents.ts";
+import {
+  DocumentLifecycle,
+  MEMORY_ONLY_WARNING_ANNOUNCEMENT,
+  StatusAnnouncementTracker,
+} from "../lib/document-lifecycle.ts";
 
 const pageUrl = new URL("../app/page.tsx", import.meta.url);
 const topbarUrl = new URL("../components/draftwise/topbar/TopBar.tsx", import.meta.url);
 
-// The real episode-limiting effect, extracted from app/page.tsx so the test
-// executes the shipped derivation rather than a copy of it.
-async function warningEffectBody() {
-  const page = await readFile(pageUrl, "utf8");
-  const effect = page.match(
-    /const \[memoryOnlyWarning, setMemoryOnlyWarning\] = useState<string \| null>\(null\);[\s\S]*?useEffect\(\(\) => \{([\s\S]*?)\n  \}, \[documents\.storageMode, documents\.hydrated\]\);/u,
-  );
-  assert.ok(effect, "the memory-only storage announcement effect should be readable in app/page.tsx and depend on documents.storageMode and documents.hydrated");
-  return effect[1];
-}
-
-function runEffect(body, documents, spoken, calls) {
-  const run = new Function(
-    "documents",
-    "memoryOnlyWarningSpoken",
-    "setMemoryOnlyWarning",
-    `"use strict";\n${body}`,
-  );
-  run(documents, spoken, (value) => calls.push(value));
+// Exercise the same framework-free derivation used by DocumentLifecycle.
+function runStorageStates(states) {
+  const tracker = new StatusAnnouncementTracker();
+  const calls = [];
+  let previous = null;
+  for (const state of states) {
+    const value = tracker.update({ saveStatus: "idle", ...state }).memoryOnlyWarning;
+    if (value !== previous) calls.push(value);
+    previous = value;
+  }
+  return calls;
 }
 
 // The real live-region expression, extracted from TopBar.tsx.
@@ -45,50 +43,41 @@ function evaluateRegion(expression, saveError, documentSaveFailure, memoryOnlyWa
   )(saveError, documentSaveFailure, memoryOnlyWarning);
 }
 
-test("memory-only storage stays silent before hydration and is announced once after it", async () => {
-  const body = await warningEffectBody();
-  const spoken = { current: false };
-  const calls = [];
-
-  runEffect(body, { hydrated: false, storageMode: "memory" }, spoken, calls);
-  assert.deepEqual(calls, [], "the pre-hydration render must not announce a storage warning");
-
-  runEffect(body, { hydrated: true, storageMode: "memory" }, spoken, calls);
-  assert.equal(calls.length, 1, "the memory-only tier must be announced exactly once");
+test("memory-only storage stays silent before hydration and is announced once after it", () => {
+  const calls = runStorageStates([
+    { hydrated: false, storageMode: "memory" },
+    { hydrated: true, storageMode: "memory" },
+  ]);
+  assert.deepEqual(calls, [MEMORY_ONLY_WARNING_ANNOUNCEMENT]);
   assert.match(calls[0], /storage unavailable/iu);
   assert.match(calls[0], /until this tab closes/iu);
 });
 
-test("re-renders in memory mode do not re-speak the warning", async () => {
-  const body = await warningEffectBody();
-  const spoken = { current: false };
-  const calls = [];
-
-  for (let index = 0; index < 4; index += 1) {
-    runEffect(body, { hydrated: true, storageMode: "memory" }, spoken, calls);
-  }
-
-  assert.equal(calls.length, 1, "one memory-only episode must produce one announcement, not one per render");
+test("re-renders in memory mode do not re-speak the warning", () => {
+  const calls = runStorageStates(Array.from({ length: 4 }, () => ({ hydrated: true, storageMode: "memory" })));
+  assert.deepEqual(calls, [MEMORY_ONLY_WARNING_ANNOUNCEMENT], "one memory-only episode must produce one announcement, not one per render");
 });
 
-test("durable tiers stay silent and leaving memory rearms the episode", async () => {
-  const body = await warningEffectBody();
-  const spoken = { current: false };
-  const calls = [];
+test("durable tiers stay silent and leaving memory rearms the episode", () => {
+  const calls = runStorageStates([
+    { hydrated: true, storageMode: "indexeddb" },
+    { hydrated: true, storageMode: "localstorage" },
+    { hydrated: true, storageMode: "memory" },
+    { hydrated: true, storageMode: "indexeddb" },
+    { hydrated: true, storageMode: "memory" },
+  ]);
+  assert.deepEqual(
+    calls,
+    [MEMORY_ONLY_WARNING_ANNOUNCEMENT, null, MEMORY_ONLY_WARNING_ANNOUNCEMENT],
+    "durable tiers stay silent, leaving memory clears the message, and a new episode announces again",
+  );
+});
 
-  runEffect(body, { hydrated: true, storageMode: "indexeddb" }, spoken, calls);
-  runEffect(body, { hydrated: true, storageMode: "localstorage" }, spoken, calls);
-  assert.deepEqual(calls, [], "durable tiers must stay silent");
-
-  runEffect(body, { hydrated: true, storageMode: "memory" }, spoken, calls);
-  assert.equal(calls.length, 1, "the drop to memory must be announced");
-
-  runEffect(body, { hydrated: true, storageMode: "indexeddb" }, spoken, calls);
-  assert.deepEqual(calls, [calls[0], null], "leaving memory must clear the announcement");
-  assert.equal(spoken.current, false, "leaving memory must rearm the episode guard");
-
-  runEffect(body, { hydrated: true, storageMode: "memory" }, spoken, calls);
-  assert.equal(calls.length, 3, "a new memory-only episode must be announced again");
+test("the real lifecycle snapshot carries the hydrated memory warning", async () => {
+  const lifecycle = new DocumentLifecycle(new MemoryDocumentBackend(), { title: "Untitled draft", draft: "" });
+  assert.equal(lifecycle.getSnapshot().memoryOnlyWarning, null, "the initial snapshot is pre-hydration");
+  await lifecycle.load();
+  assert.equal(lifecycle.getSnapshot().memoryOnlyWarning, MEMORY_ONLY_WARNING_ANNOUNCEMENT);
 });
 
 test("TopBar announces the memory-only warning alongside failures and never the per-keystroke label", async () => {
@@ -109,8 +98,9 @@ test("TopBar announces the memory-only warning alongside failures and never the 
   assert.match(combined, /\S \S/u, "simultaneous messages must both be spoken, joined by a space");
 });
 
-test("app/page.tsx passes the episode-limited warning to TopBar", async () => {
+test("app/page.tsx passes the lifecycle episode-limited warning to TopBar", async () => {
   const page = await readFile(pageUrl, "utf8");
+  assert.match(page, /const memoryOnlyWarning = documents\.memoryOnlyWarning;/u);
   assert.match(
     page,
     /<TopBar[\s\S]*?memoryOnlyWarning=\{memoryOnlyWarning\}[\s\S]*?\/>/u,

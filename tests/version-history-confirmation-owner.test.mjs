@@ -64,7 +64,7 @@ test("list restore remains available without a preview and preview transitions c
   assert.match(dismiss[1], /setPreviewId\(null\);/u);
   assert.match(
     history,
-    /const closePreview = useCallback\(\(\) => \{[\s\S]*?setConfirmRestoreId\(null\);[\s\S]*?setPreviewId\(null\);/u,
+    /const closePreview = \(\) => \{[\s\S]*?setConfirmRestoreId\(null\);[\s\S]*?setPreviewId\(null\);/u,
     "an ordinary Escape close must not leave a hidden confirmation behind",
   );
 });

@@ -36,8 +36,8 @@ test("nested Escape guards only the preview's own confirmation and later closes 
   const history = await readFile(historyUrl, "utf8");
   const closeBody = between(
     history,
-    "const closePreview = useCallback(() => {",
-    "\n  }, [confirmRestoreId, preview?.id]);",
+    "const closePreview = () => {",
+    "\n  };",
   );
   const previewStates = [];
   const confirmationStates = [];

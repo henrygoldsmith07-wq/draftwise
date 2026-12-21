@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Copy, History, RotateCcw, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -132,11 +132,11 @@ export function VersionHistoryView({ document: document, onBack, onRestore, onDu
   // focus back to the Preview button it opened from. Its own inline restore
   // confirmation guards only Escape's close action; the trap stays armed so
   // Tab cannot leave the dialog and the opener is captured only once.
-  const closePreview = useCallback(() => {
+  const closePreview = () => {
     if (confirmRestoreId !== null && confirmRestoreId === preview?.id) return;
     setConfirmRestoreId(null);
     setPreviewId(null);
-  }, [confirmRestoreId, preview?.id]);
+  };
   const previewDialogRef = useDialogFocusTrap<HTMLDivElement>(preview !== null, closePreview);
 
   return <section className="full-view">

@@ -212,4 +212,7 @@ test("correct idioms and lookalikes stay silent", () => {
   assert.deepEqual(rule("They held a discreet inquiry.", "grammar-confused-discreet"), []);
   assert.deepEqual(rule("The city council meets weekly.", "grammar-confused-council"), []);
   assert.deepEqual(rule("If you could care less, try harder.", "grammar-idiom-care-less"), []);
+  assert.deepEqual(rule("Whether you could care less.", "grammar-idiom-care-less"), []);
+  assert.deepEqual(rule("If  you   could care less, try harder.", "grammar-idiom-care-less"), []);
+  assert.equal(rule("If you could care less, but I could care less.", "grammar-idiom-care-less").length, 1);
 });

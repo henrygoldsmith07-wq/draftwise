@@ -10,16 +10,27 @@ import { CloudOff } from "lucide-react";
  * local rewrite previews all keep working. Only a provider call needs a
  * connection. This says exactly that, instead of leaving a writer to wonder
  * why the AI button went quiet.
+ *
+ * The live region stays mounted even when empty, matching the toast region:
+ * a screen reader only reliably announces text inserted into a region that
+ * already exists. The visible banner is aria-hidden because the live region
+ * already speaks the same message.
  */
+const OFFLINE_MESSAGE =
+  "You are offline. Draftwise keeps checking your draft locally — only AI suggestions need a connection.";
+
 export function OfflineNotice({ online }: { online: boolean }) {
-  if (online) return null;
   return (
-    <div className="offline-notice" role="status">
-      <CloudOff size={15} aria-hidden="true" />
-      <span>
-        You are offline. Draftwise keeps checking your draft locally — only AI
-        suggestions need a connection.
+    <>
+      <span className="sr-only" role="status" aria-live="polite">
+        {online ? "" : OFFLINE_MESSAGE}
       </span>
-    </div>
+      {!online ? (
+        <div className="offline-notice" aria-hidden="true">
+          <CloudOff size={15} aria-hidden="true" />
+          <span>{OFFLINE_MESSAGE}</span>
+        </div>
+      ) : null}
+    </>
   );
 }

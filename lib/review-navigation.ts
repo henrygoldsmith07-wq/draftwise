@@ -132,6 +132,8 @@ export interface AcceptAllKeyContext {
   inWriteView: boolean;
   rewritePreviewOpen: boolean;
   conflictOpen: boolean;
+  /** A modal dialog owns the keyboard while it is open. */
+  dialogOpen: boolean;
 }
 
 /**
@@ -139,8 +141,8 @@ export interface AcceptAllKeyContext {
  *
  * Accept-all rewrites the whole draft, so it owns a distinct binding,
  * Ctrl/Cmd+Shift+Enter, and obeys the same target guard as the review keys
- * (targetOwnsKey), plus three context guards. The old inline branch in the
- * page handler had none of the context guards and shared plain Ctrl+Enter
+ * (targetOwnsKey), plus view, preview, conflict and shared dialog guards. The
+ * old inline branch in the page handler had none of these guards and shared plain Ctrl+Enter
  * with the single-suggestion accept, which claimed it first: the result was
  * that Ctrl+Enter bulk-rewrote the active draft from the Documents search
  * box, from other views, and from inside the find and conflict dialogs,
@@ -160,7 +162,7 @@ export function acceptAllKeyAllowed(
   },
   context: AcceptAllKeyContext,
 ): boolean {
-  if (!context.inWriteView || context.rewritePreviewOpen || context.conflictOpen) return false;
+  if (!context.inWriteView || context.rewritePreviewOpen || context.conflictOpen || context.dialogOpen) return false;
   const modifier = Boolean(event.ctrlKey || event.metaKey);
   if (!modifier || event.altKey) return false;
   // Shift is what separates this binding from the single-suggestion accept.

@@ -64,7 +64,7 @@ interface ProviderSettingsDialogProps {
    * and reports per-document counts on success. Merge must not reload at all.
    */
   onRestoreBackup: (backup: RestorableBackup, mode: "replace" | "merge") => Promise<{ ok: true; merged?: { added: number; skipped: number; renamed: number } } | { ok: false; error: string }>;
-  /** Stamps the backup reminder's last-export time after a settings export. */
+  /** Stamps the backup reminder after a Settings download handoff; the writer still confirms the save. */
   onBackupExported?: () => void;
 }
 
@@ -112,6 +112,11 @@ export function ProviderSettingsDialog({
   const [connectionTest, setConnectionTest] = useState<{ ok: boolean; message: string } | null>(null);
   const [testingConnection, setTestingConnection] = useState(false);
   const connectionRequestRef = useRef(0);
+  // The wait is itself a status message (WCAG 2.2 SC 4.1.3): while the request
+  // is in flight the result region below is deliberately empty, so this derived
+  // text feeds a separate always-mounted listener and clears when the result
+  // arrives, leaving that region to announce the verdict once.
+  const connectionWaitingMessage = testingConnection ? "Testing the connection. No draft text is sent." : "";
 
   function invalidateConnectionTest() {
     connectionRequestRef.current += 1;
@@ -149,9 +154,14 @@ export function ProviderSettingsDialog({
   // exactly what changed. Secrets never enter the file (see profile-transfer).
   const [transferMessage, setTransferMessage] = useState<string | null>(null);
   const exportStyleProfile = () => {
-    const exported = exportProfile(style);
-    downloadFile({ filename: "draftwise-profile.json", content: JSON.stringify(exported, null, 2), type: "application/json;charset=utf-8" });
-    setTransferMessage("Profile exported. It holds your words and preferences only — no keys, no drafts.");
+    try {
+      const exported = exportProfile(style);
+      downloadFile({ filename: "draftwise-profile.json", content: JSON.stringify(exported, null, 2), type: "application/json;charset=utf-8" });
+    } catch {
+      setTransferMessage("Could not start the profile download. Your profile and drafts are unchanged. Check your browser’s download settings and try again.");
+      return;
+    }
+    setTransferMessage("Profile download started. It holds your words and preferences only, no keys, no drafts. Check your browser’s downloads to confirm the file saved.");
   };
   const importStyleProfile = (file: File) => {
     // Refuse anything implausible before reading it into memory.
@@ -176,6 +186,9 @@ export function ProviderSettingsDialog({
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [pendingBackup, setPendingBackup] = useState<{ backup: RestorableBackup; warnings: string[] } | null>(null);
   const [restoring, setRestoring] = useState(false);
+  // The result region stays empty during the asynchronous restore. This
+  // derived text feeds a separate listener and clears for the existing result.
+  const restoreWaitingMessage = restoring ? "Restore in progress. Please wait." : "";
   // The restore confirmation replaces a passive alert with a real alertdialog:
   // it traps focus while a decision is pending, opens on Cancel (the safe
   // choice, not the first button in the list), closes on Escape, and hands
@@ -186,19 +199,26 @@ export function ProviderSettingsDialog({
     pendingBackup !== null, closeRestoreConfirm, undefined, restoreCancelRef);
   const exportBackup = (withoutSecrets = false) => {
     const builder = withoutSecrets ? buildSecretsFreeBackup : buildBackup;
-    const backup = builder({
-      documents: backupDocuments,
-      workspace: backupWorkspace,
-      activity: readRawActivityLog(readBackupActivityRaw()),
-    });
-    const stamp = new Date().toISOString().slice(0, 10);
-    const suffix = withoutSecrets ? "-no-secrets" : "";
-    downloadFile({ filename: `draftwise-backup-${stamp}${suffix}.json`, content: serializeBackup(backup), type: "application/json;charset=utf-8" });
+    let exportedCount = 0;
+    try {
+      const backup = builder({
+        documents: backupDocuments,
+        workspace: backupWorkspace,
+        activity: readRawActivityLog(readBackupActivityRaw()),
+      });
+      const stamp = new Date().toISOString().slice(0, 10);
+      const suffix = withoutSecrets ? "-no-secrets" : "";
+      downloadFile({ filename: `draftwise-backup-${stamp}${suffix}.json`, content: serializeBackup(backup), type: "application/json;charset=utf-8" });
+      exportedCount = backup.documents.length;
+    } catch {
+      setBackupMessage("Could not start the backup download. Your drafts and settings are unchanged. Check your browser’s download settings and try again.");
+      return;
+    }
     onBackupExported?.();
     setPendingBackup(null);
     setBackupMessage(withoutSecrets
-      ? `Backup exported without secrets: ${backup.documents.length} ${backup.documents.length === 1 ? "document" : "documents"}, settings and activity. Safe to store anywhere — re-enter your API keys after restoring.`
-      : `Backup exported: ${backup.documents.length} ${backup.documents.length === 1 ? "document" : "documents"}, settings and activity. It contains your API keys — keep the file somewhere private.`);
+      ? `Backup download started without secrets: ${exportedCount} ${exportedCount === 1 ? "document" : "documents"}, settings and activity. Safe to store anywhere — re-enter your API keys after restoring. Check your browser’s downloads to confirm the file saved.`
+      : `Backup download started: ${exportedCount} ${exportedCount === 1 ? "document" : "documents"}, settings and activity. It contains your API keys — keep the file somewhere private. Check your browser’s downloads to confirm the file saved.`);
   };
   const importBackupFile = (file: File) => {
     const tooLarge = oversizedBackupFile(file);
@@ -311,6 +331,9 @@ export function ProviderSettingsDialog({
             {/* The live region is always in the DOM and updates its text; a
                 region mounted together with its first message is often missed. */}
             <span role="status" aria-live="polite" className={connectionTest ? (connectionTest.ok ? "connection-ok" : "connection-error") : "connection-status"}>{connectionTest?.message ?? ""}</span>
+            {/* Always mounted and empty except during the wait, so the listening
+                region exists before its text arrives. */}
+            <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{connectionWaitingMessage}</span>
           </div>
 
           <details className="settings-advanced">
@@ -463,7 +486,10 @@ export function ProviderSettingsDialog({
                 <input type="file" accept=".json,application/json" onChange={(event) => { const file = event.target.files?.[0]; if (file) importBackupFile(file); event.target.value = ""; }} />
               </label>
             </div>
-            <p className="backup-age">{backupWorkspace.lastBackupAt ? `Last exported ${formatRelativeTime(backupWorkspace.lastBackupAt)}.` : "Never exported yet — your words live only in this browser."}</p>
+            <p className="backup-age">{backupWorkspace.lastBackupAt ? `Last backup download started ${formatRelativeTime(backupWorkspace.lastBackupAt)}.` : "No backup download started yet. Your words live only in this browser."}</p>
+            {/* Keep the waiting listener mounted before the confirmation and
+                result regions change, so the wait itself is announced. */}
+            <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{restoreWaitingMessage}</span>
             {pendingBackup ? (
               <div
                 ref={restoreDialogRef}

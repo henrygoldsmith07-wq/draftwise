@@ -47,7 +47,15 @@ export interface DocumentMergeResult {
   renamed: number;
 }
 
-export interface DocumentLifecycleState {
+export interface StatusAnnouncementSnapshot {
+  documentSaveFailure: string | null;
+  memoryOnlyWarning: string | null;
+}
+
+export const DOCUMENT_SAVE_FAILURE_ANNOUNCEMENT = "Could not save this draft locally. Your text is still here; we'll retry.";
+export const MEMORY_ONLY_WARNING_ANNOUNCEMENT = "Storage unavailable. Changes are kept only until this tab closes.";
+
+export interface DocumentLifecycleState extends StatusAnnouncementSnapshot {
   documents: StoredDocument[];
   activeId: string;
   hydrated: boolean;
@@ -70,13 +78,51 @@ export interface DocumentLifecycleState {
   pendingConflict: ConflictRecord | null;
 }
 
+/**
+ * Derives screen-reader messages from lifecycle transitions, outside React.
+ * Keeping the episode guards here means retry flicker cannot re-speak a message
+ * and the UI does not need effects that mirror external-store state into state.
+ */
+export class StatusAnnouncementTracker {
+  private snapshot: StatusAnnouncementSnapshot = { documentSaveFailure: null, memoryOnlyWarning: null };
+  private documentSaveFailureSpoken = false;
+  private memoryOnlyWarningSpoken = false;
+
+  update(state: Pick<DocumentLifecycleState, "saveStatus" | "storageMode" | "hydrated">): StatusAnnouncementSnapshot {
+    let documentSaveFailure = this.snapshot.documentSaveFailure;
+    if (state.saveStatus === "error") {
+      if (!this.documentSaveFailureSpoken) {
+        this.documentSaveFailureSpoken = true;
+        documentSaveFailure = DOCUMENT_SAVE_FAILURE_ANNOUNCEMENT;
+      }
+    } else if (state.saveStatus === "saved") {
+      this.documentSaveFailureSpoken = false;
+      documentSaveFailure = null;
+    }
+
+    let memoryOnlyWarning = this.snapshot.memoryOnlyWarning;
+    if (state.hydrated && state.storageMode === "memory") {
+      if (!this.memoryOnlyWarningSpoken) {
+        this.memoryOnlyWarningSpoken = true;
+        memoryOnlyWarning = MEMORY_ONLY_WARNING_ANNOUNCEMENT;
+      }
+    } else if (state.hydrated && this.memoryOnlyWarningSpoken) {
+      this.memoryOnlyWarningSpoken = false;
+      memoryOnlyWarning = null;
+    }
+
+    this.snapshot = { documentSaveFailure, memoryOnlyWarning };
+    return this.snapshot;
+  }
+}
+
 export interface DocumentsSeed {
   title: string;
   draft: string;
 }
 
 export function emptyLifecycleState(): DocumentLifecycleState {
-  return { documents: [], activeId: "", hydrated: false, saveStatus: "idle", storageMode: "memory", crossTabConflict: false, pendingConflicts: [], pendingConflict: null };
+  return { documents: [], activeId: "", hydrated: false, saveStatus: "idle", storageMode: "memory", documentSaveFailure: null, memoryOnlyWarning: null, crossTabConflict: false, pendingConflicts: [], pendingConflict: null };
 }
 
 function readStorageMode(backend: DocumentStoreBackend): DocumentLifecycleState["storageMode"] {
@@ -133,6 +179,7 @@ export class DocumentLifecycle {
   private backend: DocumentStoreBackend;
   private seed: DocumentsSeed;
   private state: DocumentLifecycleState = emptyLifecycleState();
+  private statusAnnouncements = new StatusAnnouncementTracker();
   private listeners = new Set<() => void>();
   private pending = new Map<string, StoredDocument>();
   /**
@@ -196,7 +243,8 @@ export class DocumentLifecycle {
   }
 
   private setState(patch: Partial<DocumentLifecycleState>) {
-    this.state = { ...this.state, ...patch };
+    const next: DocumentLifecycleState = { ...this.state, ...patch };
+    this.state = { ...next, ...this.statusAnnouncements.update(next) };
     for (const listener of this.listeners) listener();
   }
 
@@ -594,6 +642,9 @@ export class DocumentLifecycle {
    * reload without the writer knowing.
    */
   remove(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!this.findById(id)) {
+      return Promise.resolve({ ok: false as const, error: "That document could not be found, so nothing was deleted." });
+    }
     this.pending.delete(id);
     // A removed document must never be persisted by a write still in flight.
     this.latest.delete(id);

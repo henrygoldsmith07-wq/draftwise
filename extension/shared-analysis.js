@@ -1505,8 +1505,10 @@ function findConfusedWords(text, preferences) {
         [/\b(this|that|it)\s+(everyday)(?!-)(?=\s*(?:$|[.,!?;:])|\s+(?:to|and|but|or|nor|for|before|after|while|when|because|if|with|on|in|at|from)\b(?!-))/giu, "every day", "grammar-everyday", "“Every day” (each day) is two words; everyday is an adjective (“everyday life”).", 2],
         [/\b(irregardless)\b/giu, "regardless", "grammar-confused-regardless", "“Regardless” is the standard form.", 1],
         // The literal ability-reading ("if you could care less, try harder")
-        // keeps the phrase; everywhere else it is the “couldn’t” idiom.
-        [/(?<!\bif\s+you\s+)(?<!\bwhether\s+you\s+)\b(could)\s+care\s+less\b/giu, "couldn't", "grammar-idiom-care-less", "The idiom is “couldn’t care less” (caring is impossible), not “could care less”.", 1],
+        // keeps the phrase; everywhere else it is the “couldn’t” idiom. Capture
+        // that prefix instead of using variable-length lookbehind, which can
+        // rescan a long whitespace run quadratically in V8.
+        [/(?:\b(if|whether)\s+you\s+)?\b(could)\s+care\s+less\b/giu, "couldn't", "grammar-idiom-care-less", "The idiom is “couldn’t care less” (caring is impossible), not “could care less”.", 2],
     ];
     // In a draft written entirely without letter case the writer has abandoned
     // apostrophes along with capitals, so suggesting one back ("its" ->
@@ -1518,6 +1520,9 @@ function findConfusedWords(text, preferences) {
         if (uncasedConfusion && (ruleId === "grammar-confused-its" || ruleId === "grammar-confused-your"))
             continue;
         for (const match of text.matchAll(pattern)) {
+            // The prefix capture marks the literal ability reading to leave alone.
+            if (ruleId === "grammar-idiom-care-less" && match[1])
+                continue;
             const start = (match.index ?? 0);
             const original = match[groupIndex] ?? "";
             const wordStart = start + (match[0]?.indexOf(original) ?? 0);

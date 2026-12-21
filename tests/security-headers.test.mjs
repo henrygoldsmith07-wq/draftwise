@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 const configUrl = new URL("../next.config.ts", import.meta.url);
+
+test("Next tracing root keeps dependency resolution inside this package", async () => {
+  const { default: config } = await import(configUrl.href);
+  assert.equal(config.outputFileTracingRoot, dirname(fileURLToPath(configUrl)));
+});
 
 test("web app config applies conservative security headers to every route", async () => {
   const config = await readFile(configUrl, "utf8");

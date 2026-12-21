@@ -1,5 +1,4 @@
 import type { NextConfig } from "next";
-import path from "node:path";
 
 // connect-src is the load-bearing part of this header for a privacy-first tool.
 // Without it the whole promise rests on "we never call innerHTML", and any
@@ -47,7 +46,7 @@ const nextConfig: NextConfig = {
   // sits inside another repository, traces file dependencies against the wrong
   // root. Pinning it to this package keeps build output self-contained, which
   // is what a deployment needs.
-  outputFileTracingRoot: path.join(import.meta.dirname, ".."),
+  outputFileTracingRoot: import.meta.dirname,
   async headers() {
     return [{
       source: "/:path*",

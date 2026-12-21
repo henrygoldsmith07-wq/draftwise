@@ -18,8 +18,12 @@ interface ToastProps {
   duration?: number;
 }
 
+let toastSequence = 0;
+
 export function showToast({ message, type = "info", duration = 4000 }: ToastProps) {
-  const id = Date.now().toString();
+  // Keep IDs unique when two actions finish within one clock tick.
+  toastSequence += 1;
+  const id = `${Date.now()}-${toastSequence}`;
   
   // Dispatch custom event for global toast management
   window.dispatchEvent(new CustomEvent("draftwise-toast", {

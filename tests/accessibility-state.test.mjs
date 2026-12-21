@@ -141,7 +141,10 @@ test("each status message has exactly one live region", async () => {
   assert.equal((page.match(/<LiveRegionAnnouncer /gu) ?? []).length, 1,
     "page.tsx should own exactly one review live region");
   assert.match(editor, /<span aria-hidden="true"><Zap size=\{14\} \/> \{props\.analysisStatusLabel\}<\/span>/u);
-  assert.match(topBar, /className="sr-only" role="status" aria-live="polite">\{saveError \?\? ""\}/u);
+  // The save-failure region stays single, mounted, and text-only; the document
+  // store's own failure and the memory-only storage warning join saveError in
+  // the same region, each announced once per episode.
+  assert.match(topBar, /className="sr-only" role="status" aria-live="polite">\{\[saveError, documentSaveFailure, memoryOnlyWarning\]\.filter\(Boolean\)\.join\(" "\)\}/u);
 
   // Analysis and import errors were inserted into the DOM already carrying
   // their message, which screen readers commonly miss. Their live regions

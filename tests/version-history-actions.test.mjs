@@ -20,8 +20,8 @@ test("version history semantics preserve the visible labels and existing actions
   const history = await readFile(historyUrl, "utf8");
 
   assert.ok(history.includes('{previewId === snapshot.id ? "Hide preview" : "Preview"}'));
-  assert.ok(history.includes('onClick={() => setPreviewId(previewId === snapshot.id ? null : snapshot.id)}'));
-  assert.ok(history.includes('onClick={() => setConfirmRestoreId(snapshot.id)}'));
+  assert.ok(history.includes('onClick={() => togglePreview(snapshot.id)}'));
+  assert.ok(history.includes('onClick={() => requestListRestore(snapshot.id)}'));
   assert.ok(history.includes('onClick={() => onDuplicateSnapshot(snapshot)}'));
   assert.ok(history.includes('Restore this version</Button>'));
   assert.ok(history.includes('Save as new document</Button>'));

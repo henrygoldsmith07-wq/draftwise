@@ -66,6 +66,80 @@ test("capitalization does not fire after an abbreviation", () => {
   assert.deepEqual(real.map((issue) => issue.original), ["t"], "a real lowercase sentence start must still be reported");
 });
 
+test("dotted abbreviations are not lowercase sentence starts", () => {
+  for (const text of [
+    "The U.S. economy grew last year.",
+    "The U.K. government announced a plan.",
+    "The meeting is at 9 a.m. tomorrow.",
+    "At 5 p.m. we met.",
+    "She earned a Ph.D. in physics.",
+    "The U.N. report was released.",
+    "We visited Washington, D.C. last week.",
+    "The E.U. parliament voted.",
+    "He works for the B.B.C. in London.",
+    "The A.I. model is fast.",
+    "The M.Sc. programme starts.",
+    "The N.A.S.A. mission launched.",
+    "The R.S.V.P. deadline is Friday.",
+  ]) {
+    const found = analyzeLocally(text, style).issues.filter((issue) => issue.ruleId === "capitalization-sentence-start");
+    assert.deepEqual(found.map((issue) => issue.original), [], `"${text}" has no lowercase sentence start`);
+  }
+  // Filenames, domains and single-letter sentences are not dotted abbreviations.
+  for (const text of ["The file is report.txt. next sentence", "Visit bit.ly. now", "Plan B. next step"]) {
+    const found = analyzeLocally(text, style).issues.filter((issue) => issue.ruleId === "capitalization-sentence-start");
+    assert.equal(found.length, 1, `"${text}" still has a real lowercase sentence start`);
+  }
+});
+
+test("dotted abbreviations do not become sentence fragments", () => {
+  for (const text of [
+    "The U.S. economy grew last year.",
+    "The meeting is at 9 a.m. tomorrow.",
+    "We visited Washington, D.C. last week.",
+    "He works for the B.B.C. in London.",
+    "At 5 p.m. we met.",
+    "She earned a Ph.D. in physics.",
+    "The U.S.A. team won.",
+    "etc. The rest is fine.",
+    "approx. Five people came.",
+  ]) {
+    const found = analyzeLocally(text, style).issues.filter((issue) => issue.ruleId === "structure-fragment");
+    assert.deepEqual(found.map((issue) => issue.original), [], `"${text}" is a complete sentence`);
+  }
+  const fragment = analyzeLocally("A quiet room.", style).issues.filter((issue) => issue.ruleId === "structure-fragment");
+  assert.equal(fragment.length, 1, "a genuine verbless fragment is still reported");
+});
+
+test("i.e. is not the first-person pronoun", () => {
+  for (const text of ["Use the first option, i.e. this one.", "i.e. This is the plan."]) {
+    const found = analyzeLocally(text, style).issues.filter((issue) => issue.ruleId === "capitalization-pronoun-i");
+    assert.deepEqual(found.map((issue) => issue.original), [], `"${text}" does not contain the pronoun I`);
+  }
+  const real = analyzeLocally("It was i.", style).issues.filter((issue) => issue.ruleId === "capitalization-pronoun-i");
+  assert.deepEqual(real.map((issue) => issue.original), ["i"], "the pronoun i is still capitalised");
+});
+
+test("short sentences with irregular or uninflected verbs are not fragments", () => {
+  for (const text of [
+    "She found it.", "He told me.", "She understood.", "She wrote back.",
+    "The economy grew.", "He lay down.", "It bit me.", "They hung it.",
+    "She put it.", "He cut it.", "They set it.", "She let it.", "He hit it.",
+    "She shut it.", "He hurt it.", "She read it.", "He spread it.", "She split it.",
+    "It burst.", "She cast it.", "He thrust it.", "He bet it.", "She quit.",
+  ]) {
+    const found = analyzeLocally(text, style).issues.filter((issue) => issue.ruleId === "structure-fragment");
+    assert.deepEqual(found.map((issue) => issue.original), [], `"${text}" is a complete sentence`);
+  }
+});
+
+test("filed is a known word, not a misspelling of field", () => {
+  for (const text of ["She filed the report.", "He filed taxes.", "The company filed its accounts."]) {
+    const found = analyzeLocally(text, style).issues.filter((issue) => issue.ruleId === "spelling-lexicon" || issue.ruleId === "spelling-common-typo");
+    assert.deepEqual(found.map((issue) => issue.original), [], `"${text}" has no spelling mistake`);
+  }
+});
+
 test("indented markdown lines are not reported as extra spaces", () => {
   const list = analyzeLocally("Intro line here.\n\n  - first item\n  - second item", style).issues.filter((issue) => issue.ruleId === "punctuation-extra-space");
   assert.deepEqual(list, [], "list indentation is written that way on purpose");
@@ -89,6 +163,8 @@ test("repetition does not report correct English", () => {
   assert.deepEqual(repeated("She had had enough coffee."), [], "had had is the perfect construction");
   assert.deepEqual(repeated("It is very very cold outside."), [], "a doubled intensifier is deliberate");
   assert.deepEqual(repeated("No no, that is wrong."), [], "reduplicatives are ordinary English");
+  assert.deepEqual(repeated("He works for the B.B.C. in London."), [], "a dotted initialism is not a doubled word");
+  assert.deepEqual(repeated("A.A. Milne wrote the books."), [], "a dotted initialism is not a doubled word");
   // "The the" is caught by the more specific duplicate-determiner rule, which
   // claims the range first. It flags the second determiner for deletion.
   const doubled = analyzeLocally("The the report arrived.", style).issues.filter((issue) => issue.ruleId === "grammar-duplicate-determiner");

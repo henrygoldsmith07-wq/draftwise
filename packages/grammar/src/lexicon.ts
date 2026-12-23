@@ -142,7 +142,7 @@ café naïve résumé fiancée jalapeño façade coöperate déjà touché prot�
 // them the fuzzy suggester "corrected" them to an edit-distance neighbour, which
 // turned ordinary prose into a stream of false positives (web -> we, load -> lead).
 export const SPELLING_COMMON_GAP  = `
-web website websites app apps load loads loaded loading loading such where whereas pure purity size sizes sized logic
+web website websites app apps load loads loaded loading loading such where whereas pure purity size sizes sized logic file files filed filing fill fills filled filling filler fillers
 logical logic string strings grown grows grow stats stat lint linters retail retailer detail details detailed met
 bit bits cut cuts hit hits teas tea peace peaceful witch witches breath breathe breathed retention retain retained
 uncertain uncertainty evaluator evaluators evaluate evaluates evaluated balancer balancing balance balanced

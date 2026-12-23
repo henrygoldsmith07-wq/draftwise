@@ -18,6 +18,8 @@ import {
 import { IRREGULAR_PAST_VERBS } from "./grammar.ts";
 import {
   type SentenceSpan,
+  type Token,
+  isAbbreviationWord,
   parseDocument,
 } from "./parser.ts";
 import {
@@ -37,6 +39,18 @@ const IDIOMATIC_DOUBLED_WORDS = new Set([
   "goody", "night", "gee", "ahem",
 ]);
 
+/**
+ * A pair of single letters joined by a full stop inside a dotted initialism
+ * ("B.B.C.", "A.A."). The tokenizer splits on full stops, so the two Bs in
+ * "B.B.C." look like an adjacent repeated word; the dot between them marks
+ * the pair as part of the initialism rather than a doubled word.
+ */
+function isDottedInitialismPair(text: string, previous: Token, current: Token) {
+  return previous.value.length === 1
+    && current.value.length === 1
+    && text.slice(previous.end, current.start) === ".";
+}
+
 export function findRepeatedWordsAndPhrases(text: string, preferences: StylePreferences, document = parseDocument(text)) {
   const issues: WritingIssue[] = [];
   const tokens = document.tokens;
@@ -44,6 +58,7 @@ export function findRepeatedWordsAndPhrases(text: string, preferences: StylePref
     const previous = tokens[index - 1];
     const current = tokens[index];
     if (previous.lower !== current.lower || previous.end > current.start + 1) continue;
+    if (isDottedInitialismPair(text, previous, current)) continue;
     // Some doubled words are correct English. "She had had enough" is the
     // perfect construction, "very very cold" is deliberate emphasis, and "bye
     // bye" is a reduplicative. Reporting them costs the writer's trust in the
@@ -261,11 +276,13 @@ export function findStructureIssues(text: string, preferences: StylePreferences,
     // "Roughly 1."), not a missing-verb fragment.
     const labelLike = sentence.tokens.length > 0 && sentence.tokens.every((token) => token.value[0] !== token.value[0].toLocaleLowerCase());
     // A dotted abbreviation split by the sentence parser ("e.g." -> "g.")
-    // leaves a one-token span that is not a prose fragment at all.
+    // leaves a one-token span that is not a prose fragment at all, and a
+    // single-word abbreviation before a new sentence ("etc. The rest…") is
+    // not a missing-verb sentence either.
     const abbrevSpan = sentence.text.trim();
     const abbreviationRemnant = sentence.tokens.length === 1
       && /^[\p{L}.]+\.$/u.test(abbrevSpan)
-      && (abbrevSpan.length <= 2 || abbrevSpan.replace(/\.$/u, "").includes("."));
+      && (isAbbreviationWord(abbrevSpan) || abbrevSpan.length <= 2 || abbrevSpan.replace(/\.$/u, "").includes("."));
     if (sentence.tokens.length >= 1 && sentence.tokens.length <= 3 && !hasVerb && !labelLike && !abbreviationRemnant && !/[!?]$/u.test(sentence.text)) {
       pushIssue(issues, makeIssue("structure-fragment", sentence.start, sentence.end, sentence.text, "", "sentence structure", "low", "Possible sentence fragment", "This short sentence may be missing a verb. Keep it if the fragment is intentional.", 0.65, preferences));
     }

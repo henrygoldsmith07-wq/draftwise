@@ -12,6 +12,7 @@ import {
   pushIssue,
 } from "./issues.ts";
 import {
+  isAbbreviationWord,
   parseDocument,
 } from "./parser.ts";
 import {
@@ -47,6 +48,19 @@ export const IRREGULAR_PAST_VERBS = new Set([
   "rose", "sank", "sang", "shook", "shot", "slept", "slid", "stole", "stuck",
   "struck", "swore", "swept", "swung", "threw", "woke", "won", "lost",
   "sold", "sent", "spent", "built", "lent", "said",
+  // Irregular past forms missing from the list above flagged complete short
+  // sentences such as "She found it.", "He told me." and "She understood."
+  // as possible fragments.
+  "found", "told", "understood", "withstood", "withdrew", "grew", "drew",
+  "flew", "blew", "ate", "drank", "swam", "shrank", "sprang", "stank",
+  "froze", "bore", "wove", "bit", "laid", "dug", "hung", "clung", "flung",
+  "stung", "wrung", "strung", "sprung", "lit", "dealt", "dreamt", "learnt",
+  "burnt", "bent", "crept", "wept", "leapt", "shone", "smelt", "spelt",
+  "spilt", "spoilt", "dwelt", "knelt", "trod", "strode", "slit", "lay",
+  // Present and past share a form; without them "She put it." and "He cut
+  // it." were reported as missing verbs.
+  "put", "cut", "set", "let", "hit", "shut", "hurt", "read", "spread",
+  "split", "burst", "cast", "thrust", "bet", "quit", "cost", "rid",
 ]);
 
 export function findConfusedWords(text: string, preferences: StylePreferences) {
@@ -1175,25 +1189,14 @@ export function findPunctuation(text: string, preferences: StylePreferences) {
 /**
  * Words whose full stop does not end a sentence.
  *
- * Without this, "Mr. smith", "Dr. jones", "St. mary parish", "etc. the rest"
- * and "vs. the other option" were all reported as lowercase sentence starts,
- * at 0.99 confidence, counting against correctness.
+ * The abbreviation list and dotted-abbreviation check live in parser.ts so the
+ * sentence splitter, the capitalisation rule and the fragment rule agree about
+ * where a sentence ends.
  */
-const SENTENCE_ABBREVIATIONS = new Set([
-  "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "eg", "ie",
-  "approx", "est", "dept", "univ", "vol", "ch", "pp", "fig", "no", "al",
-  "inc", "ltd", "co", "corp", "ave", "blvd", "min", "max",
-]);
-
 function endsWithAbbreviation(text: string, stopIndex: number) {
   let start = stopIndex;
   while (start > 0 && /[\p{L}.]/u.test(text[start - 1])) start -= 1;
   return isAbbreviationWord(text.slice(start, stopIndex));
-}
-
-function isAbbreviationWord(word: string) {
-  const normalised = word.toLowerCase().replace(/\./gu, "");
-  return normalised.length > 0 && SENTENCE_ABBREVIATIONS.has(normalised);
 }
 
 export function findCapitalization(text: string, preferences: StylePreferences) {
@@ -1214,6 +1217,9 @@ export function findCapitalization(text: string, preferences: StylePreferences) 
   }
   for (const match of text.matchAll(/(^|[\s([{])i(?=[\s,.;!?)]|$)/g)) {
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);
+    // "i.e." is an abbreviation, not the first-person pronoun; the lookahead
+    // after the "i" sees its full stop and used to rewrite it to "I.e.".
+    if (text.slice(start, start + 3).toLowerCase() === "i.e" && !/[\p{L}]/u.test(text[start + 3] ?? "")) continue;
     pushIssue(issues, makeIssue("capitalization-pronoun-i", start, start + 1, "i", "I", "capitalization", "high", "Capitalise the pronoun I", "The first-person pronoun is conventionally capitalised in English.", 0.99, preferences));
   }
   return issues;

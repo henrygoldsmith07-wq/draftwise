@@ -719,6 +719,14 @@ cat
 raise raises raised raising
 steep steeper
 teen
+sell sells seller sellers shell shells spell spells smell smells swell swells
+asset assets pot latter compliant tie tied ties tying
+booth brook acre butt dad sue sued sues suing
+tee tees thee opt opts opted opting amp amps
+licensee licensees fly flies flying flew ass asses
+curse curses cursed cursing nay lien liens tow tows towed towing
+fat fats barley urn urns clam clams coed coeds pap aft
+travel travels traveled traveling traveller travellers travelling traveler travelers
 `.trim().split(/\s+/u);
 const CONTRACTIONS = new Set([
     "aren't", "can't", "couldn't", "didn't", "doesn't", "don't", "hadn't", "hasn't", "haven't", "he'd", "he'll", "he's",
@@ -761,6 +769,8 @@ const DIALECT_VARIANTS = {
     programme: { "en-GB": "programme", "en-US": "program" },
     theatre: { "en-GB": "theatre", "en-US": "theater" },
     travelling: { "en-GB": "travelling", "en-US": "traveling" },
+    traveler: { "en-GB": "traveller", "en-US": "traveler" },
+    travelers: { "en-GB": "travellers", "en-US": "travelers" },
     optimise: { "en-GB": "optimise", "en-US": "optimize" },
     prioritise: { "en-GB": "prioritise", "en-US": "prioritize" },
     specialise: { "en-GB": "specialise", "en-US": "specialize" },
@@ -1609,7 +1619,6 @@ function hasTypoShape(word, candidate) {
         const longer = word.length < candidate.length ? candidate : word;
         if (longer.length < 4)
             return false;
-        const edges = [longer.slice(1) === shorter, longer.slice(0, -1) === shorter];
         // A repeated letter is only a typo when the SURPLUS letter is the repeat, so
         // "letter" -> "leter" qualifies while "terror" -> "error" does not: there the
         // repeated "r" is not the letter that was removed.
@@ -1620,10 +1629,6 @@ function hasTypoShape(word, candidate) {
                 return true;
             if (index < longer.length - 1 && longer[index] === longer[index + 1])
                 return true;
-            // An internal removal needs a doubled letter elsewhere in the word to be
-            // plausible; a lone missing letter is far more often a different word.
-            if (!edges[0] && !edges[1] && /(.)\1/u.test(longer))
-                return true;
         }
         return false;
     }
@@ -1633,8 +1638,9 @@ function suggestSpelling(word, preferences = {}) {
     const merged = mergePreferences(preferences);
     const lower = word.toLocaleLowerCase().normalize("NFC");
     const key = spellingKey(word, merged);
-    if (TYPO_FIXES[lower])
-        return TYPO_FIXES[lower];
+    const typo = TYPO_FIXES[lower];
+    if (typo)
+        return typo.toLocaleLowerCase() === lower ? null : typo;
     if (isKnownSpelling(word, merged) || /^[A-Z][\p{L}'’-]+$/u.test(word) || /^[A-Z]{2,}[\w-]*$/u.test(word)) {
         return null;
     }

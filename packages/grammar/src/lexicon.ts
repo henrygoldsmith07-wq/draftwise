@@ -287,6 +287,14 @@ cat
 raise raises raised raising
 steep steeper
 teen
+sell sells seller sellers shell shells spell spells smell smells swell swells
+asset assets pot latter compliant tie tied ties tying
+booth brook acre butt dad sue sued sues suing
+tee tees thee opt opts opted opting amp amps
+licensee licensees fly flies flying flew ass asses
+curse curses cursed cursing nay lien liens tow tows towed towing
+fat fats barley urn urns clam clams coed coeds pap aft
+travel travels traveled traveling traveller travellers travelling traveler travelers
 `.trim().split(/\s+/u);
 
 export const CONTRACTIONS  = new Set([
@@ -333,6 +341,8 @@ export const DIALECT_VARIANTS : Record<string, { "en-GB": string; "en-US": strin
   programme: { "en-GB": "programme", "en-US": "program" },
   theatre: { "en-GB": "theatre", "en-US": "theater" },
   travelling: { "en-GB": "travelling", "en-US": "traveling" },
+  traveler: { "en-GB": "traveller", "en-US": "traveler" },
+  travelers: { "en-GB": "travellers", "en-US": "travelers" },
   optimise: { "en-GB": "optimise", "en-US": "optimize" },
   prioritise: { "en-GB": "prioritise", "en-US": "prioritize" },
   specialise: { "en-GB": "specialise", "en-US": "specialize" },

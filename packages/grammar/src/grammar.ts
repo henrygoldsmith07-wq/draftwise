@@ -530,6 +530,30 @@ export function findPrecisionGrammarIssues(text: string, preferences: StylePrefe
     "change", "grow", "belong", "speak", "drive", "eat", "drink", "stand",
     "cover", "vary",
   ]);
+  // Common base-form verbs used only to recognise the real predicate after a
+  // noun-noun compound ("The book cover looks good", "The trade show opens
+  // tomorrow"). Kept separate from BASE_FORM_VERBS so the guard can see a
+  // following verb without widening which words the rule flags.
+  const COMMON_VERBS = new Set([
+    "accept", "achieve", "act", "add", "agree", "allow", "answer", "apply",
+    "argue", "arrive", "ask", "avoid", "become", "begin", "believe", "break",
+    "bring", "buy", "call", "carry", "catch", "check", "choose", "claim",
+    "close", "compare", "complete", "consider", "continue", "create",
+    "decide", "deliver", "depend", "describe", "develop", "die", "differ",
+    "discover", "draw", "drop", "expect", "explain", "fall", "feel", "fight",
+    "fill", "finish", "fit", "fly", "forget", "happen", "hear", "hold",
+    "hope", "improve", "increase", "involve", "join", "know", "lead", "learn",
+    "lie", "like", "listen", "live", "look", "lose", "love", "manage",
+    "matter", "meet", "mention", "occur", "open", "own", "pay", "prefer",
+    "prepare", "present", "produce", "pull", "push", "raise", "reach",
+    "read", "realise", "realize", "receive", "recognise", "recognize",
+    "reduce", "reflect", "remember", "remove", "repeat", "replace",
+    "represent", "rest", "return", "rise", "save", "see", "seek", "sell",
+    "send", "serve", "share", "sing", "sit", "sleep", "solve", "stay",
+    "stop", "study", "succeed", "suggest", "support", "talk", "teach",
+    "tend", "thank", "think", "touch", "travel", "try", "understand",
+    "visit", "wait", "walk", "watch", "wear", "wish", "wonder", "worry",
+  ]);
   // Past tenses identical to the base form ("The report cost millions" is
   // the past tense, not an agreement error).
   const SAME_FORM_PAST_VERBS = new Set([
@@ -601,11 +625,17 @@ export function findPrecisionGrammarIssues(text: string, preferences: StylePrefe
     // is the head of a verb phrase, not a subject the rule can judge.
     if (SUBJECT_SLOT_AUX.has(subjectLower)) continue;
     if (nounLooksPlural(subject) || AMBIGUOUS_NUMBER_NOUNS.test(subject)) continue;
-    if (/ed$/u.test(subjectLower) || EN_PARTICIPLES.has(subjectLower)) continue;
+    if (/ed$/u.test(subjectLower) || /ing$/u.test(subjectLower) || EN_PARTICIPLES.has(subjectLower)) continue;
     if (preferences.dialect !== "en-US" && COLLECTIVE_NOUNS_GB.has(subjectLower)) continue;
     const matchStart = match.index ?? 0;
     const beforeText = contextBefore(text, matchStart);
     const previousWord = /([\p{L}]+)\s*$/u.exec(beforeText)?.[1]?.toLocaleLowerCase() ?? "";
+    // A determiner phrase right after a verb is its object, not the subject:
+    // "The product keeps the important work close at hand." The candidate
+    // "work" is the head noun of the object phrase, not a verb agreeing with
+    // "important". Reported speech without "that" ("She says the result
+    // show") is conceded as a miss rather than re-introducing this FP.
+    if (verbLike(previousWord) || IRREGULAR_PAST_VERBS.has(previousWord) || TRANSITIVE_GOVERNORS.has(previousWord) || /(?:ed|ing)$/u.test(previousWord)) continue;
     if (MANDATIVE_GOVERNORS.has(previousWord)) continue;
     if (previousWord === "that") {
       const governor = /([\p{L}]+)\s+that\s*$/u.exec(beforeText)?.[1]?.toLocaleLowerCase() ?? "";
@@ -618,14 +648,17 @@ export function findPrecisionGrammarIssues(text: string, preferences: StylePrefe
     if (NOUN_PROVING_FOLLOWERS.has(nextWord) || SUBJECT_SLOT_AUX.has(nextWord)) continue;
     // Noun-noun compounds where a word is verb-shaped: the candidate can be
     // the first modifier ("the show start times vary" — the later verb owns
-    // the agreement) or the second noun ("the work offer stands" — the
-    // -s verb right after it owns the predicate).
+    // the agreement) or the second noun ("the work offer stands", "the book
+    // cover looks good", "the road show came to town" — the real predicate
+    // follows it). A past or participial follower is treated as the verb
+    // rather than an adjective: "The report cover detailed findings" is
+    // conceded as a miss, the same trade the subject guard makes.
     const nextBase = toBaseVerbForm(nextWord);
-    if (nextBase && (VERB_HINTS.has(nextBase) || BASE_FORM_VERBS.has(nextBase))) continue;
-    if (nextWord.endsWith("s")) {
-      const nextNextWord = /^\s*([\p{L}']+)/u.exec(afterMatch?.[2] ?? "")?.[1]?.toLocaleLowerCase() ?? "";
-      if (verbLike(nextNextWord)) continue;
-    }
+    if (nextBase && (VERB_HINTS.has(nextBase) || BASE_FORM_VERBS.has(nextBase) || COMMON_VERBS.has(nextBase))) continue;
+    if (IRREGULAR_PAST_VERBS.has(nextWord) || /(?:ed|ing)$/u.test(nextWord)) continue;
+    const nextNextWord = /^\s*([\p{L}']+)/u.exec(afterMatch?.[2] ?? "")?.[1]?.toLocaleLowerCase() ?? "";
+    if (nextWord.endsWith("s") && verbLike(nextNextWord)) continue;
+    if (nextNextWord && (SUBJECT_SLOT_AUX.has(nextNextWord) || IRREGULAR_PAST_VERBS.has(nextNextWord) || /ed$/u.test(nextNextWord) || VERB_HINTS.has(nextNextWord))) continue;
     const start = matchStart + (match[0].lastIndexOf(verb));
     pushIssue(issues, makeIssue("grammar-subject-verb-agreement", start, start + verb.length, verb, preserveCase(verb, toThirdSingular(verbLower)), "grammar", "high", "Check subject–verb agreement", "The verb should agree with the subject in number.", 0.88, preferences));
   }

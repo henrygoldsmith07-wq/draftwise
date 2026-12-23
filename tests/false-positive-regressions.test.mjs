@@ -133,6 +133,55 @@ test("short sentences with irregular or uninflected verbs are not fragments", ()
   }
 });
 
+test("noun-noun compounds and object phrases are not subject-verb agreement errors", () => {
+  for (const text of [
+    "The product keeps the important work close at hand.",
+    "The building work continues.",
+    "The important work continues.",
+    "The new show opens tonight.",
+    "The public work continues.",
+    "The real work begins now.",
+    "The hard work pays off.",
+    "The good work continues.",
+    "The pay offer came yesterday.",
+    "The job offer came yesterday.",
+    "The work offer came yesterday.",
+    "The book cover looks good.",
+    "The report cover looks good.",
+    "The road show came to town.",
+    "The trade show opens tomorrow.",
+    "The air show opens tomorrow.",
+    "The climate change report is out.",
+    "The rule change came into force.",
+    "The policy change came into force.",
+    "The price change came into force.",
+    "The trial run went well.",
+    "The test run went well.",
+    "The school play went well.",
+    "The night stand broke.",
+    "The sick leave policy changed.",
+    "The annual leave policy changed.",
+    "The show start time changed.",
+    "The work start date changed.",
+    "The project start date changed.",
+    "The work change request was approved.",
+  ]) {
+    const found = analyzeLocally(text, style).issues.filter((issue) => issue.ruleId === "grammar-subject-verb-agreement");
+    assert.deepEqual(found.map((issue) => issue.original), [], `"${text}" is correct as written`);
+  }
+  for (const [text, original, replacement] of [
+    ["The result show promise.", "show", "shows"],
+    ["The report cover the topic.", "cover", "covers"],
+    ["The report cover many topics.", "cover", "covers"],
+    ["The report cover all the details.", "cover", "covers"],
+    ["The report cover the existing work.", "cover", "covers"],
+    ["The report cover current work.", "cover", "covers"],
+  ]) {
+    const found = analyzeLocally(text, style).issues.filter((issue) => issue.ruleId === "grammar-subject-verb-agreement");
+    assert.deepEqual(found.map((issue) => [issue.original, issue.replacement]), [[original, replacement]], `"${text}" still reports the agreement error`);
+  }
+});
+
 test("filed is a known word, not a misspelling of field", () => {
   for (const text of ["She filed the report.", "He filed taxes.", "The company filed its accounts."]) {
     const found = analyzeLocally(text, style).issues.filter((issue) => issue.ruleId === "spelling-lexicon" || issue.ruleId === "spelling-common-typo");

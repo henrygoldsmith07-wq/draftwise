@@ -3082,7 +3082,12 @@ function findRepeatedWordsAndPhrases(text, preferences, document = parseDocument
     for (let index = 1; index < tokens.length; index += 1) {
         const previous = tokens[index - 1];
         const current = tokens[index];
-        if (previous.lower !== current.lower || previous.end > current.start + 1)
+        if (previous.lower !== current.lower)
+            continue;
+        // Only a word doubled inside the same sentence is a slip. A word that ends
+        // one sentence and opens the next ("protects its brand. Brand loyalty")
+        // or sits across a line break is ordinary prose, not a repeated word.
+        if (!/^[^\S\r\n]+$/u.test(text.slice(previous.end, current.start)))
             continue;
         if (isDottedInitialismPair(text, previous, current))
             continue;
@@ -3105,7 +3110,9 @@ function findRepeatedWordsAndPhrases(text, preferences, document = parseDocument
         const fourth = tokens[index + 3];
         if (first.lower !== third.lower || second.lower !== fourth.lower)
             continue;
-        if (second.end > third.start + 1)
+        // A bigram repeated across a sentence boundary or punctuation is not a
+        // back-to-back repeated phrase ("the report. The report was long").
+        if (!/^[^\S\r\n]+$/u.test(text.slice(second.end, third.start)))
             continue;
         pushIssue(issues, makeIssue("repetition-repeated-phrase", first.start, fourth.end, text.slice(first.start, fourth.end), text.slice(first.start, second.end), "repetition", "medium", "Repeated phrase", "This short phrase is repeated back-to-back. Keep it once unless the repetition is deliberate.", 0.98, preferences));
     }

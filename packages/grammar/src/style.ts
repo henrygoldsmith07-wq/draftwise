@@ -16,6 +16,7 @@ import {
   pushIssue,
 } from "./issues.ts";
 import { IRREGULAR_PAST_VERBS } from "./grammar.ts";
+import { expandContraction } from "./contractions.ts";
 import {
   type SentenceSpan,
   type Token,
@@ -144,10 +145,9 @@ export function findStyleIssues(text: string, preferences: StylePreferences, doc
     }
   }
   if (!preferences.allowContractions) {
-    const contractions: Record<string, string> = { "can't": "cannot", "won't": "will not", "don't": "do not", "it's": "it is", "we're": "we are", "you've": "you have" };
     for (const token of document.tokens) {
-      const replacement = contractions[token.lower];
-      if (replacement) pushIssue(issues, makeIssue("style-contractions", token.start, token.end, token.value, preserveCase(token.value, replacement), "formality", "low", "Avoid contractions", "Your style profile prefers a more formal register.", 0.9, preferences));
+      const replacement = expandContraction(token.value, text.slice(token.end, token.end + 80));
+      if (replacement) pushIssue(issues, makeIssue("style-contractions", token.start, token.end, token.value, replacement, "formality", "low", "Avoid contractions", "Your style profile prefers a more formal register.", 0.9, preferences));
     }
   }
   return issues;

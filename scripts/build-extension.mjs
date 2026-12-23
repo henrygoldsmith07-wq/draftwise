@@ -80,6 +80,7 @@ const GRAMMAR_MODULES = [
   "packages/grammar/src/preferences.ts",
   "packages/grammar/src/diagnostics.ts",
   "packages/grammar/src/lexicon.ts",
+  "packages/grammar/src/contractions.ts",
   "packages/grammar/src/parser.ts",
   "packages/grammar/src/issues.ts",
   "packages/grammar/src/markdown.ts",
@@ -127,6 +128,8 @@ const GRAMMAR_EXPORTS = [
   "buildAction",
   "SUPPRESSION_REASONS",
   "describeSuppression",
+  "expandContractions",
+  "isContraction",
 ];
 
 const analysisSource = await readModules(["packages/analysis/src/index.ts"]);

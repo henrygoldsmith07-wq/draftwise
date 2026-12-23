@@ -1,5 +1,6 @@
 import type { StylePreferences, WritingGoals, WritingIssue, WritingStats } from "../../types/src/index.js";
 import { type ParsedDocument, parseDocument } from "./parser.ts";
+import { isContraction } from "./contractions.ts";
 
 /**
  * Document-level editorial reasoning.
@@ -504,7 +505,7 @@ export function buildDocumentOutline(
 
   // --- Preference-aware note -------------------------------------------
   if (preferences && sections.length >= 3) {
-    const contractions = document.tokens.filter((token) => /['”]/u.test(token.value)).length;
+    const contractions = document.tokens.filter((token) => isContraction(token.value)).length;
     if (!preferences.allowContractions && contractions > 0 && goals?.tone !== "casual") {
       const first = sections[0];
       notes.push({

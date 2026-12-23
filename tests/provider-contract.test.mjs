@@ -16,6 +16,7 @@ import {
 } from "../packages/ai/src/index.ts";
 import { createAnalysisChunks } from "../packages/analysis/src/index.ts";
 import { getAiReviewStatus, isAiCoverageConsistent } from "../packages/types/src/index.ts";
+import { rewriteActionsFor } from "../lib/rewrite-actions.ts";
 
 const settings = {
   provider: "openai-compatible",
@@ -424,6 +425,19 @@ test("local formal rewrites expand contractions without changing unrelated verbs
   );
   assert.equal(result.source, "local");
   assert.equal(result.replacement, "I get tired, but I cannot rest.");
+});
+
+test("the formal-tone contraction action expands contractions through the local rewrite engine", async () => {
+  const style = { dialect: "en-GB", personalDictionary: [], names: [], ignoredWords: [], ignoredRuleIds: [], preferredTerminology: {}, oxfordComma: true, allowContractions: true, passiveVoiceSensitivity: "normal", preferredSentenceLength: "balanced", blockedWords: [] };
+  const formalGoals = { audience: "general", intent: "inform", tone: "formal" };
+  const action = rewriteActionsFor("I can't rest, and we won't wait.", formalGoals, style).find((candidate) => candidate.label === "Remove contractions");
+  assert.ok(action);
+  const result = await rewriteWithProvider(
+    { text: "I can't rest, and we won't wait.", instruction: action.instruction, goals: formalGoals, preferences: style },
+    { ...settings, apiKey: "" },
+  );
+  assert.equal(result.source, "local");
+  assert.equal(result.replacement, "I cannot rest, and we will not wait.");
 });
 
 test("local confident rewrites do not inflate uncertainty into certainty", async () => {

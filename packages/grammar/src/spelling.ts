@@ -246,7 +246,6 @@ function hasTypoShape(word: string, candidate: string) {
     const shorter = word.length < candidate.length ? word : candidate;
     const longer = word.length < candidate.length ? candidate : word;
     if (longer.length < 4) return false;
-    const edges = [longer.slice(1) === shorter, longer.slice(0, -1) === shorter];
     // A repeated letter is only a typo when the SURPLUS letter is the repeat, so
     // "letter" -> "leter" qualifies while "terror" -> "error" does not: there the
     // repeated "r" is not the letter that was removed.
@@ -254,9 +253,6 @@ function hasTypoShape(word: string, candidate: string) {
       if (longer.slice(0, index) + longer.slice(index + 1) !== shorter) continue;
       if (index > 0 && longer[index] === longer[index - 1]) return true;
       if (index < longer.length - 1 && longer[index] === longer[index + 1]) return true;
-      // An internal removal needs a doubled letter elsewhere in the word to be
-      // plausible; a lone missing letter is far more often a different word.
-      if (!edges[0] && !edges[1] && /(.)\1/u.test(longer)) return true;
     }
     return false;
   }
@@ -268,7 +264,8 @@ export function suggestSpelling(word: string, preferences: GrammarOptions = {}) 
   const merged = mergePreferences(preferences);
   const lower = word.toLocaleLowerCase().normalize("NFC");
   const key = spellingKey(word, merged);
-  if (TYPO_FIXES[lower]) return TYPO_FIXES[lower];
+  const typo = TYPO_FIXES[lower];
+  if (typo) return typo.toLocaleLowerCase() === lower ? null : typo;
   if (isKnownSpelling(word, merged) || /^[A-Z][\p{L}'’-]+$/u.test(word) || /^[A-Z]{2,}[\w-]*$/u.test(word)) {
     return null;
   }

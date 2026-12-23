@@ -289,6 +289,22 @@ test("rewrite actions adapt to audience, intent, and selection size", () => {
   assert.ok(short.some((action) => action.label === "Expand"));
 });
 
+test("formal tone with allowed contractions offers a contraction-removal action, not a duplicate grammar fix", () => {
+  const style = { dialect: "en-GB", personalDictionary: [], names: [], ignoredWords: [], ignoredRuleIds: [], preferredTerminology: {}, oxfordComma: true, allowContractions: true, passiveVoiceSensitivity: "normal", preferredSentenceLength: "balanced", blockedWords: [] };
+  const formal = rewriteActionsFor("I can't rest.", goals("general", "inform", "formal"), style);
+  const labels = formal.map((action) => action.label);
+  assert.equal(labels.filter((label) => label === "Fix grammar").length, 1, "the always-available grammar fix must not be duplicated");
+  const remove = formal.find((action) => action.label === "Remove contractions");
+  assert.ok(remove, "a formal tone should offer a way to expand contractions the style profile allows");
+  assert.match(remove.instruction, /formal/u);
+  assert.equal(remove.significant, false);
+
+  const disallowed = rewriteActionsFor("I can't rest.", goals("general", "inform", "formal"), { ...style, allowContractions: false });
+  assert.equal(disallowed.some((action) => action.label === "Remove contractions"), false, "the style rule already flags contractions when they are disallowed");
+  const casual = rewriteActionsFor("I can't rest.", goals("general", "inform", "casual"), style);
+  assert.equal(casual.some((action) => action.label === "Remove contractions"), false);
+});
+
 test("significant rewrites ask for meaningful alternatives", () => {
   const instruction = significantRewriteInstruction("Improve clarity while preserving the exact meaning");
   assert.match(instruction, /2 meaningfully different alternatives/u);

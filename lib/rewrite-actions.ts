@@ -67,7 +67,7 @@ export function rewriteActionsFor(selection: string, goals: WritingGoals, style?
   if (words > 25) actions.push({ label: "Improve flow", instruction: "Improve flow between the ideas without adding new claims", significant: true });
   if (words < 60) actions.push({ label: "Expand", instruction: "Expand with useful detail that supports the existing meaning; invent no facts", significant: true });
   if (goals.tone === "formal" && style?.allowContractions === true) {
-    actions.push({ label: "Fix grammar", instruction: "Fix grammar and punctuation only; change as little else as possible", significant: false });
+    actions.push({ label: "Remove contractions", instruction: "Expand contractions into their full forms for a formal tone; change as little else as possible", significant: false });
   }
   if (goals.tone === "casual") {
     actions.push({ label: "Make more natural", instruction: "Make the phrasing sound natural and conversational", significant: true });

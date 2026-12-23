@@ -35,6 +35,83 @@ function tokensIn(text: string, offset = 0): Token[] {
   }));
 }
 
+/**
+ * Words whose full stop does not end a sentence.
+ *
+ * Without this, "Mr. smith", "Dr. jones", "St. mary parish", "etc. the rest"
+ * and "vs. the other option" were all reported as lowercase sentence starts,
+ * at 0.99 confidence, counting against correctness.
+ */
+export const SENTENCE_ABBREVIATIONS = new Set([
+  "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "eg", "ie",
+  "approx", "est", "dept", "univ", "vol", "ch", "pp", "fig", "no", "al",
+  "inc", "ltd", "co", "corp", "ave", "blvd", "min", "max",
+]);
+
+/**
+ * Dotted abbreviations ("U.S.", "a.m.", "Ph.D.", "B.B.C.") are not in the
+ * list above because their letters do not spell a word. Each dot-separated
+ * group is one or two letters, which keeps filenames and domains
+ * ("report.txt", "bit.ly") out.
+ */
+export function isDottedAbbreviation(word: string) {
+  return /^(?:\p{L}{1,2}\.)+\p{L}{1,2}\.?$/u.test(word);
+}
+
+export function isAbbreviationWord(word: string) {
+  const normalised = word.toLowerCase().replace(/\./gu, "");
+  if (normalised.length > 0 && SENTENCE_ABBREVIATIONS.has(normalised)) return true;
+  return isDottedAbbreviation(word);
+}
+
+/** The word immediately before a full stop, including any internal dots. */
+function wordEndingAt(text: string, dotIndex: number) {
+  let start = dotIndex;
+  while (start > 0 && /[\p{L}.]/u.test(text[start - 1])) start -= 1;
+  return text.slice(start, dotIndex);
+}
+
+/**
+ * Merge spans the terminator scan split inside a dotted abbreviation.
+ *
+ * "The meeting is at 9 a.m. tomorrow." was parsed as three sentences
+ * ("The meeting is at 9 a.", "m.", "tomorrow."), which made the tail look
+ * like a missing-verb fragment and skewed sentence statistics. A full stop
+ * with no space after it is inside a token, never a sentence end; a full stop
+ * after a dotted abbreviation is not a boundary either. Single-word
+ * abbreviations ("Mr.", "etc.") keep their existing split so a sentence that
+ * genuinely ends with "Inc." is not merged into the next one.
+ */
+function mergeAbbreviationSpans(text: string, spans: SentenceSpan[]): SentenceSpan[] {
+  const merged: SentenceSpan[] = [];
+  for (const span of spans) {
+    const previous = merged[merged.length - 1];
+    if (previous && shouldMergeAbbreviationSpan(text, previous, span)) {
+      const start = previous.start;
+      const end = span.end;
+      merged[merged.length - 1] = {
+        text: text.slice(start, end),
+        start,
+        end,
+        tokens: [...previous.tokens, ...span.tokens],
+      };
+      continue;
+    }
+    merged.push(span);
+  }
+  return merged;
+}
+
+function shouldMergeAbbreviationSpan(text: string, left: SentenceSpan, right: SentenceSpan) {
+  const trimmed = left.text.trimEnd();
+  if (!trimmed.endsWith(".")) return false;
+  // No whitespace after the full stop: the scan split a dotted token such as
+  // "U.S." into "U." and "S.".
+  if (left.end === right.start) return true;
+  const dotIndex = left.start + trimmed.length - 1;
+  return isDottedAbbreviation(wordEndingAt(text, dotIndex));
+}
+
 function sentenceSpans(text: string, allTokens?: Token[]): SentenceSpan[] {
   const spans: SentenceSpan[] = [];
   const tokens = allTokens ?? tokensIn(text);
@@ -111,7 +188,7 @@ function sentenceSpans(text: string, allTokens?: Token[]): SentenceSpan[] {
     const start = consumedTo + tailStart;
     addSpan(start, text.length);
   }
-  return spans;
+  return mergeAbbreviationSpans(text, spans);
 }
 
 export function parseDocument(text: string): ParsedDocument {

@@ -147,6 +147,22 @@ test("abbreviation remnants are not reported as sentence fragments", () => {
   assert.deepEqual(issues, []);
 });
 
+test("a dotted abbreviation does not split a sentence", () => {
+  for (const text of [
+    "The meeting is at 9 a.m. tomorrow.",
+    "We visited Washington, D.C. last week.",
+    "He works for the B.B.C. in London.",
+    "She earned a Ph.D. in physics.",
+    "The U.S. economy grew last year.",
+  ]) {
+    const parsed = parseDocument(text);
+    assert.deepEqual(parsed.sentences.map((sentence) => sentence.text), [text], `"${text}" stays one sentence`);
+  }
+  // A filename is not an abbreviation: the next sentence still starts after it.
+  const parsed = parseDocument("The file is report.txt. next sentence");
+  assert.deepEqual(parsed.sentences.map((sentence) => sentence.text), ["The file is report.txt.", "next sentence"]);
+});
+
 test("stative adjectives do not inflate the passive rate or clarity score", () => {
   const text = "The door is open. The sky is green. He was keen.";
   const stats = getWritingStats(text);

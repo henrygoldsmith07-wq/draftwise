@@ -574,7 +574,7 @@ café naïve résumé fiancée jalapeño façade coöperate déjà touché prot�
 // them the fuzzy suggester "corrected" them to an edit-distance neighbour, which
 // turned ordinary prose into a stream of false positives (web -> we, load -> lead).
 const SPELLING_COMMON_GAP = `
-web website websites app apps load loads loaded loading loading such where whereas pure purity size sizes sized logic
+web website websites app apps load loads loaded loading loading such where whereas pure purity size sizes sized logic file files filed filing fill fills filled filling filler fillers
 logical logic string strings grown grows grow stats stat lint linters retail retailer detail details detailed met
 bit bits cut cuts hit hits teas tea peace peaceful witch witches breath breathe breathed retention retain retained
 uncertain uncertainty evaluator evaluators evaluate evaluates evaluated balancer balancing balance balanced
@@ -823,6 +823,81 @@ function tokensIn(text, offset = 0) {
         end: offset + (match.index ?? 0) + match[0].length,
     }));
 }
+/**
+ * Words whose full stop does not end a sentence.
+ *
+ * Without this, "Mr. smith", "Dr. jones", "St. mary parish", "etc. the rest"
+ * and "vs. the other option" were all reported as lowercase sentence starts,
+ * at 0.99 confidence, counting against correctness.
+ */
+const SENTENCE_ABBREVIATIONS = new Set([
+    "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "eg", "ie",
+    "approx", "est", "dept", "univ", "vol", "ch", "pp", "fig", "no", "al",
+    "inc", "ltd", "co", "corp", "ave", "blvd", "min", "max",
+]);
+/**
+ * Dotted abbreviations ("U.S.", "a.m.", "Ph.D.", "B.B.C.") are not in the
+ * list above because their letters do not spell a word. Each dot-separated
+ * group is one or two letters, which keeps filenames and domains
+ * ("report.txt", "bit.ly") out.
+ */
+function isDottedAbbreviation(word) {
+    return /^(?:\p{L}{1,2}\.)+\p{L}{1,2}\.?$/u.test(word);
+}
+function isAbbreviationWord(word) {
+    const normalised = word.toLowerCase().replace(/\./gu, "");
+    if (normalised.length > 0 && SENTENCE_ABBREVIATIONS.has(normalised))
+        return true;
+    return isDottedAbbreviation(word);
+}
+/** The word immediately before a full stop, including any internal dots. */
+function wordEndingAt(text, dotIndex) {
+    let start = dotIndex;
+    while (start > 0 && /[\p{L}.]/u.test(text[start - 1]))
+        start -= 1;
+    return text.slice(start, dotIndex);
+}
+/**
+ * Merge spans the terminator scan split inside a dotted abbreviation.
+ *
+ * "The meeting is at 9 a.m. tomorrow." was parsed as three sentences
+ * ("The meeting is at 9 a.", "m.", "tomorrow."), which made the tail look
+ * like a missing-verb fragment and skewed sentence statistics. A full stop
+ * with no space after it is inside a token, never a sentence end; a full stop
+ * after a dotted abbreviation is not a boundary either. Single-word
+ * abbreviations ("Mr.", "etc.") keep their existing split so a sentence that
+ * genuinely ends with "Inc." is not merged into the next one.
+ */
+function mergeAbbreviationSpans(text, spans) {
+    const merged = [];
+    for (const span of spans) {
+        const previous = merged[merged.length - 1];
+        if (previous && shouldMergeAbbreviationSpan(text, previous, span)) {
+            const start = previous.start;
+            const end = span.end;
+            merged[merged.length - 1] = {
+                text: text.slice(start, end),
+                start,
+                end,
+                tokens: [...previous.tokens, ...span.tokens],
+            };
+            continue;
+        }
+        merged.push(span);
+    }
+    return merged;
+}
+function shouldMergeAbbreviationSpan(text, left, right) {
+    const trimmed = left.text.trimEnd();
+    if (!trimmed.endsWith("."))
+        return false;
+    // No whitespace after the full stop: the scan split a dotted token such as
+    // "U.S." into "U." and "S.".
+    if (left.end === right.start)
+        return true;
+    const dotIndex = left.start + trimmed.length - 1;
+    return isDottedAbbreviation(wordEndingAt(text, dotIndex));
+}
 function sentenceSpans(text, allTokens) {
     const spans = [];
     const tokens = allTokens ?? tokensIn(text);
@@ -903,7 +978,7 @@ function sentenceSpans(text, allTokens) {
         const start = consumedTo + tailStart;
         addSpan(start, text.length);
     }
-    return spans;
+    return mergeAbbreviationSpans(text, spans);
 }
 function parseDocument(text) {
     const tokens = tokensIn(text);
@@ -1380,6 +1455,19 @@ const IRREGULAR_PAST_VERBS = new Set([
     "rose", "sank", "sang", "shook", "shot", "slept", "slid", "stole", "stuck",
     "struck", "swore", "swept", "swung", "threw", "woke", "won", "lost",
     "sold", "sent", "spent", "built", "lent", "said",
+    // Irregular past forms missing from the list above flagged complete short
+    // sentences such as "She found it.", "He told me." and "She understood."
+    // as possible fragments.
+    "found", "told", "understood", "withstood", "withdrew", "grew", "drew",
+    "flew", "blew", "ate", "drank", "swam", "shrank", "sprang", "stank",
+    "froze", "bore", "wove", "bit", "laid", "dug", "hung", "clung", "flung",
+    "stung", "wrung", "strung", "sprung", "lit", "dealt", "dreamt", "learnt",
+    "burnt", "bent", "crept", "wept", "leapt", "shone", "smelt", "spelt",
+    "spilt", "spoilt", "dwelt", "knelt", "trod", "strode", "slit", "lay",
+    // Present and past share a form; without them "She put it." and "He cut
+    // it." were reported as missing verbs.
+    "put", "cut", "set", "let", "hit", "shut", "hurt", "read", "spread",
+    "split", "burst", "cast", "thrust", "bet", "quit", "cost", "rid",
 ]);
 function findConfusedWords(text, preferences) {
     const issues = [];
@@ -2594,24 +2682,15 @@ function findPunctuation(text, preferences) {
 /**
  * Words whose full stop does not end a sentence.
  *
- * Without this, "Mr. smith", "Dr. jones", "St. mary parish", "etc. the rest"
- * and "vs. the other option" were all reported as lowercase sentence starts,
- * at 0.99 confidence, counting against correctness.
+ * The abbreviation list and dotted-abbreviation check live in parser.ts so the
+ * sentence splitter, the capitalisation rule and the fragment rule agree about
+ * where a sentence ends.
  */
-const SENTENCE_ABBREVIATIONS = new Set([
-    "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "eg", "ie",
-    "approx", "est", "dept", "univ", "vol", "ch", "pp", "fig", "no", "al",
-    "inc", "ltd", "co", "corp", "ave", "blvd", "min", "max",
-]);
 function endsWithAbbreviation(text, stopIndex) {
     let start = stopIndex;
     while (start > 0 && /[\p{L}.]/u.test(text[start - 1]))
         start -= 1;
     return isAbbreviationWord(text.slice(start, stopIndex));
-}
-function isAbbreviationWord(word) {
-    const normalised = word.toLowerCase().replace(/\./gu, "");
-    return normalised.length > 0 && SENTENCE_ABBREVIATIONS.has(normalised);
 }
 function findCapitalization(text, preferences) {
     const issues = [];
@@ -2633,6 +2712,10 @@ function findCapitalization(text, preferences) {
     }
     for (const match of text.matchAll(/(^|[\s([{])i(?=[\s,.;!?)]|$)/g)) {
         const start = (match.index ?? 0) + (match[1]?.length ?? 0);
+        // "i.e." is an abbreviation, not the first-person pronoun; the lookahead
+        // after the "i" sees its full stop and used to rewrite it to "I.e.".
+        if (text.slice(start, start + 3).toLowerCase() === "i.e" && !/[\p{L}]/u.test(text[start + 3] ?? ""))
+            continue;
         pushIssue(issues, makeIssue("capitalization-pronoun-i", start, start + 1, "i", "I", "capitalization", "high", "Capitalise the pronoun I", "The first-person pronoun is conventionally capitalised in English.", 0.99, preferences));
     }
     return issues;
@@ -2649,6 +2732,17 @@ const IDIOMATIC_DOUBLED_WORDS = new Set([
     "far", "long", "many", "no", "yes", "bye", "boo", "hush", "tut", "hullo",
     "goody", "night", "gee", "ahem",
 ]);
+/**
+ * A pair of single letters joined by a full stop inside a dotted initialism
+ * ("B.B.C.", "A.A."). The tokenizer splits on full stops, so the two Bs in
+ * "B.B.C." look like an adjacent repeated word; the dot between them marks
+ * the pair as part of the initialism rather than a doubled word.
+ */
+function isDottedInitialismPair(text, previous, current) {
+    return previous.value.length === 1
+        && current.value.length === 1
+        && text.slice(previous.end, current.start) === ".";
+}
 function findRepeatedWordsAndPhrases(text, preferences, document = parseDocument(text)) {
     const issues = [];
     const tokens = document.tokens;
@@ -2656,6 +2750,8 @@ function findRepeatedWordsAndPhrases(text, preferences, document = parseDocument
         const previous = tokens[index - 1];
         const current = tokens[index];
         if (previous.lower !== current.lower || previous.end > current.start + 1)
+            continue;
+        if (isDottedInitialismPair(text, previous, current))
             continue;
         // Some doubled words are correct English. "She had had enough" is the
         // perfect construction, "very very cold" is deliberate emphasis, and "bye
@@ -2868,11 +2964,13 @@ function findStructureIssues(text, preferences, document = parseDocument(text)) 
         // "Roughly 1."), not a missing-verb fragment.
         const labelLike = sentence.tokens.length > 0 && sentence.tokens.every((token) => token.value[0] !== token.value[0].toLocaleLowerCase());
         // A dotted abbreviation split by the sentence parser ("e.g." -> "g.")
-        // leaves a one-token span that is not a prose fragment at all.
+        // leaves a one-token span that is not a prose fragment at all, and a
+        // single-word abbreviation before a new sentence ("etc. The rest…") is
+        // not a missing-verb sentence either.
         const abbrevSpan = sentence.text.trim();
         const abbreviationRemnant = sentence.tokens.length === 1
             && /^[\p{L}.]+\.$/u.test(abbrevSpan)
-            && (abbrevSpan.length <= 2 || abbrevSpan.replace(/\.$/u, "").includes("."));
+            && (isAbbreviationWord(abbrevSpan) || abbrevSpan.length <= 2 || abbrevSpan.replace(/\.$/u, "").includes("."));
         if (sentence.tokens.length >= 1 && sentence.tokens.length <= 3 && !hasVerb && !labelLike && !abbreviationRemnant && !/[!?]$/u.test(sentence.text)) {
             pushIssue(issues, makeIssue("structure-fragment", sentence.start, sentence.end, sentence.text, "", "sentence structure", "low", "Possible sentence fragment", "This short sentence may be missing a verb. Keep it if the fragment is intentional.", 0.65, preferences));
         }

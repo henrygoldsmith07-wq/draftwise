@@ -35,6 +35,7 @@ import {
   type DocumentOutline,
   type GrammarOptions,
 } from "../../grammar/src/index.ts";
+import { contractFormal, expandContractions } from "../../grammar/src/contractions.ts";
 import type {
   AnalysisResult,
   ClassifierChunkDecision,
@@ -976,32 +977,14 @@ function localRewrite(text: string, instruction: string): string {
   }
 
   if (lower.includes("formal") || lower.includes("professional") || lower.includes("academic")) {
-    result = result
-      .replace(/\bcan't\b/giu, "cannot")
-      .replace(/\bwon't\b/giu, "will not")
-      .replace(/\bdon't\b/giu, "do not")
-      .replace(/\bdoesn't\b/giu, "does not")
-      .replace(/\bdidn't\b/giu, "did not")
-      .replace(/\bisn't\b/giu, "is not")
-      .replace(/\baren't\b/giu, "are not")
-      .replace(/\bwasn't\b/giu, "was not")
-      .replace(/\bweren't\b/giu, "were not")
-      .replace(/\bcouldn't\b/giu, "could not")
-      .replace(/\bwouldn't\b/giu, "would not")
-      .replace(/\bshouldn't\b/giu, "should not");
+    result = expandContractions(result);
   }
 
-  if (lower.includes("casual") || lower.includes("friendly")) {
-    result = result
-      .replace(/\bcannot\b/giu, "can't")
-      .replace(/\bwill not\b/giu, "won't")
-      .replace(/\bdo not\b/giu, "don't")
-      .replace(/\bdoes not\b/giu, "doesn't")
-      .replace(/\bis not\b/giu, "isn't")
-      .replace(/\bare not\b/giu, "aren't");
+  if (lower.includes("casual") || lower.includes("friendly") || lower.includes("friendlier") || lower.includes("warmer") || lower.includes("conversational")) {
+    result = contractFormal(result);
   }
 
-  if (lower.includes("simplify")) {
+  if (lower.includes("simplify") || lower.includes("simply")) {
     result = result
       .replace(/\butilize\b/giu, "use")
       .replace(/\bcommence\b/giu, "start")

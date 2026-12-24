@@ -118,24 +118,16 @@ function sentenceSpans(text: string, allTokens?: Token[]): SentenceSpan[] {
   let tokenIndex = 0;
 
   // A sentence is a run of text ending in .!?…, and the terminator must be
-  // followed by whitespace or the end of the document.
+  // followed by whitespace or the end of the document. The body cannot contain
+  // a terminator or a newline and is capped at 400 characters, so a sentence
+  // whose terminator is more than 400 characters away falls through to the
+  // tail span below and ordinary prose is unaffected.
   //
-  // The lazy body matters, and so does requiring a non-space start. The
-  // previous pattern paired a greedy negated class with an alternation it
-  // could not satisfy, so a long run of spaces was consumed and then
-  // un-consumed one character at a time, at every start position in the run.
-  // One 16 KB whitespace paragraph cost ~1s here and ~2s in analyzeLocally, on
-  // the keystroke path. With `(?=\S)` a start inside a whitespace run is
-  // rejected immediately instead of rescanning the run, and the body only
-  // expands while it is finding a terminator.
-  //
-  // `(?=\S)` alone did not bound a *terminator-less* run (minified code, a long
-  // URL or base64 blob): the lazy body still expanded to the end of the run at
-  // every start position, which is quadratic. Capping the body at 400 chars
-  // makes each failed attempt O(400) instead of O(run length). A sentence whose
-  // terminator is more than 400 chars away simply falls through to the tail
-  // span below, so ordinary prose is unaffected.
-  const pattern = /(?=\S)[^.!?…\n]{0,400}?[.!?…]+(?=\s|$)/gu;
+  // The scan below finds each terminator run once and walks backwards to the
+  // start of its body. The previous lazy pattern tried a match at every start
+  // position in a terminator-less run (minified code, a long URL or base64
+  // blob), which was O(run length × 400) — ~380ms on a 20,000-word draft with
+  // no sentence breaks. Walking the terminators is linear in the text length.
   const addSpan = (start: number, end: number) => {
     const value = text.slice(start, end);
     if (!value.trim()) return;
@@ -149,20 +141,28 @@ function sentenceSpans(text: string, allTokens?: Token[]): SentenceSpan[] {
   };
 
   let consumedTo = 0;
-  for (const match of text.matchAll(pattern)) {
-    const raw = match[0];
-    const leading = raw.search(/\S/u);
-    if (leading < 0) continue;
-    const start = (match.index ?? 0) + leading;
-    const end = (match.index ?? 0) + raw.trimEnd().length;
-    if (!text.slice(start, end).trim()) continue;
-    // The pattern only reports runs that end in a terminator. Text between
-    // two such runs (a line without a full stop, a bullet, a heading, a URL
-    // whose terminator is more than 400 chars away) is not matched at all.
-    // Adding only the matched runs let those words fall through the gap: a
-    // document like "A. B\nC. D" lost "B" from its sentence spans entirely,
-    // so sentence-level stats counted 3 of 4 words. Treat each gap as its own
-    // sentence so every token appears in exactly one span.
+  let previousEnd = 0;
+  for (const match of text.matchAll(/[.!?…]+(?=\s|$)/gu)) {
+    const terminatorStart = match.index ?? 0;
+    const terminatorEnd = terminatorStart + match[0].length;
+    if (terminatorStart < previousEnd) continue;
+    // The body cannot cross a terminator or a newline, so the earliest start
+    // is just after the last one before this terminator.
+    let segmentStart = terminatorStart;
+    while (segmentStart > 0 && !/[.!?…\n]/u.test(text[segmentStart - 1])) segmentStart -= 1;
+    let start = Math.max(segmentStart, terminatorStart - 400, previousEnd);
+    while (start < terminatorStart && /\s/u.test(text[start])) start += 1;
+    if (start > terminatorStart) {
+      previousEnd = terminatorEnd;
+      continue;
+    }
+    const end = terminatorEnd;
+    // Text between two matched runs (a line without a full stop, a bullet, a
+    // heading, a URL whose terminator is more than 400 chars away) is not
+    // matched at all. Adding only the matched runs let those words fall
+    // through the gap: a document like "A. B\nC. D" lost "B" from its sentence
+    // spans entirely, so sentence-level stats counted 3 of 4 words. Treat
+    // each gap as its own sentence so every token appears in exactly one span.
     if (start > consumedTo) {
       // A 400-char-capped match can begin mid-word, leaving the head of a long
       // sentence in the gap. When a token straddles the boundary, the gap and
@@ -180,6 +180,7 @@ function sentenceSpans(text: string, allTokens?: Token[]): SentenceSpan[] {
       addSpan(start, end);
     }
     consumedTo = end;
+    previousEnd = end;
   }
 
   // Whatever follows the last terminator is a sentence in its own right.

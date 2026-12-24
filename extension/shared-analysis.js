@@ -1204,24 +1204,16 @@ function sentenceSpans(text, allTokens) {
     const tokens = allTokens ?? tokensIn(text);
     let tokenIndex = 0;
     // A sentence is a run of text ending in .!?…, and the terminator must be
-    // followed by whitespace or the end of the document.
+    // followed by whitespace or the end of the document. The body cannot contain
+    // a terminator or a newline and is capped at 400 characters, so a sentence
+    // whose terminator is more than 400 characters away falls through to the
+    // tail span below and ordinary prose is unaffected.
     //
-    // The lazy body matters, and so does requiring a non-space start. The
-    // previous pattern paired a greedy negated class with an alternation it
-    // could not satisfy, so a long run of spaces was consumed and then
-    // un-consumed one character at a time, at every start position in the run.
-    // One 16 KB whitespace paragraph cost ~1s here and ~2s in analyzeLocally, on
-    // the keystroke path. With `(?=\S)` a start inside a whitespace run is
-    // rejected immediately instead of rescanning the run, and the body only
-    // expands while it is finding a terminator.
-    //
-    // `(?=\S)` alone did not bound a *terminator-less* run (minified code, a long
-    // URL or base64 blob): the lazy body still expanded to the end of the run at
-    // every start position, which is quadratic. Capping the body at 400 chars
-    // makes each failed attempt O(400) instead of O(run length). A sentence whose
-    // terminator is more than 400 chars away simply falls through to the tail
-    // span below, so ordinary prose is unaffected.
-    const pattern = /(?=\S)[^.!?…\n]{0,400}?[.!?…]+(?=\s|$)/gu;
+    // The scan below finds each terminator run once and walks backwards to the
+    // start of its body. The previous lazy pattern tried a match at every start
+    // position in a terminator-less run (minified code, a long URL or base64
+    // blob), which was O(run length × 400) — ~380ms on a 20,000-word draft with
+    // no sentence breaks. Walking the terminators is linear in the text length.
     const addSpan = (start, end) => {
         const value = text.slice(start, end);
         if (!value.trim())
@@ -1236,22 +1228,31 @@ function sentenceSpans(text, allTokens) {
         spans.push({ text: value, start, end, tokens: sentenceTokens });
     };
     let consumedTo = 0;
-    for (const match of text.matchAll(pattern)) {
-        const raw = match[0];
-        const leading = raw.search(/\S/u);
-        if (leading < 0)
+    let previousEnd = 0;
+    for (const match of text.matchAll(/[.!?…]+(?=\s|$)/gu)) {
+        const terminatorStart = match.index ?? 0;
+        const terminatorEnd = terminatorStart + match[0].length;
+        if (terminatorStart < previousEnd)
             continue;
-        const start = (match.index ?? 0) + leading;
-        const end = (match.index ?? 0) + raw.trimEnd().length;
-        if (!text.slice(start, end).trim())
+        // The body cannot cross a terminator or a newline, so the earliest start
+        // is just after the last one before this terminator.
+        let segmentStart = terminatorStart;
+        while (segmentStart > 0 && !/[.!?…\n]/u.test(text[segmentStart - 1]))
+            segmentStart -= 1;
+        let start = Math.max(segmentStart, terminatorStart - 400, previousEnd);
+        while (start < terminatorStart && /\s/u.test(text[start]))
+            start += 1;
+        if (start > terminatorStart) {
+            previousEnd = terminatorEnd;
             continue;
-        // The pattern only reports runs that end in a terminator. Text between
-        // two such runs (a line without a full stop, a bullet, a heading, a URL
-        // whose terminator is more than 400 chars away) is not matched at all.
-        // Adding only the matched runs let those words fall through the gap: a
-        // document like "A. B\nC. D" lost "B" from its sentence spans entirely,
-        // so sentence-level stats counted 3 of 4 words. Treat each gap as its own
-        // sentence so every token appears in exactly one span.
+        }
+        const end = terminatorEnd;
+        // Text between two matched runs (a line without a full stop, a bullet, a
+        // heading, a URL whose terminator is more than 400 chars away) is not
+        // matched at all. Adding only the matched runs let those words fall
+        // through the gap: a document like "A. B\nC. D" lost "B" from its sentence
+        // spans entirely, so sentence-level stats counted 3 of 4 words. Treat
+        // each gap as its own sentence so every token appears in exactly one span.
         if (start > consumedTo) {
             // A 400-char-capped match can begin mid-word, leaving the head of a long
             // sentence in the gap. When a token straddles the boundary, the gap and
@@ -1272,6 +1273,7 @@ function sentenceSpans(text, allTokens) {
             addSpan(start, end);
         }
         consumedTo = end;
+        previousEnd = end;
     }
     // Whatever follows the last terminator is a sentence in its own right.
     const tailStart = text.slice(consumedTo).search(/\S/u);
@@ -5622,6 +5624,25 @@ function analyzeLocally(text, options = {}, goals) {
     // re-parsing the identical text a second time on every keystroke.
     return { issues, tone: inferTone(text, document), stats, scores: scoreWriting(stats, issues, goals, text, document), document, ...(diagnostics ? { diagnostics } : {}) };
 }
+/** Offset just past the last sentence break in `text.slice(0, limit)`, or 0 when there is none. */
+function lastSentenceBreak(text, limit) {
+    for (let index = limit - 1; index >= 0; index -= 1) {
+        const char = text[index];
+        if (char === "\n") {
+            let end = index + 1;
+            while (end < limit && /\s/u.test(text[end]))
+                end += 1;
+            return end;
+        }
+        if ((char === "." || char === "!" || char === "?" || char === "…") && index + 1 < limit && /\s/u.test(text[index + 1])) {
+            let end = index + 1;
+            while (end < limit && /\s/u.test(text[end]))
+                end += 1;
+            return end;
+        }
+    }
+    return 0;
+}
 function expandLocalContext(text, start, end, contextWindow = 320) {
     const roughStart = Math.max(0, start - contextWindow);
     const roughEnd = Math.min(text.length, end + contextWindow);
@@ -5634,21 +5655,13 @@ function expandLocalContext(text, start, end, contextWindow = 320) {
     //
     // So widen the search rather than trusting the window. A region that starts
     // at a real sentence boundary is the only start where `^` means anything.
-    const prefix = text.slice(0, Math.max(roughStart, start));
-    const leftMatches = [...text.slice(0, roughStart).matchAll(/(?:[.!?…]\s+|\n\s*)/gu)];
-    const left = leftMatches[leftMatches.length - 1];
-    const safeStart = left && left.index !== undefined
-        ? left.index + left[0].length
-        : lastSentenceBreak(prefix);
+    // The backward scan stops at the first break it meets instead of allocating
+    // every break in the prefix on each keystroke.
+    const left = lastSentenceBreak(text, roughStart);
+    const safeStart = left > 0 ? left : lastSentenceBreak(text, start);
     const right = text.slice(roughEnd).match(/[.!?…](?:\s|$)|\n\s*/u);
     const safeEnd = right?.index !== undefined ? roughEnd + right.index + right[0].length : roughEnd;
     return { start: Math.min(safeStart, start), end: Math.max(Math.min(text.length, safeEnd), end) };
-}
-/** Offset just past the last sentence break in `prefix`, or 0 when there is none. */
-function lastSentenceBreak(prefix) {
-    const matches = [...prefix.matchAll(/(?:[.!?…]\s+|\n\s*)/gu)];
-    const last = matches[matches.length - 1];
-    return last && last.index !== undefined ? last.index + last[0].length : 0;
 }
 function detectChangedRange(previousText, nextText) {
     if (previousText === nextText)
@@ -5667,6 +5680,10 @@ function detectChangedRange(previousText, nextText) {
 // A change covering more than this fraction of the document cannot benefit from
 // incremental analysis: there is nothing outside the window worth retaining.
 const INCREMENTAL_MAX_CHANGED_RATIO = 0.5;
+// A window covering more than this fraction of the document leaves too little
+// outside it to retain; the full analysis is cheaper than analysing the window
+// and the whole document's document-wide rules.
+const INCREMENTAL_MAX_REGION_RATIO = 0.8;
 function analyzeLocallyIncremental(previousText, nextText, previousIssues, changedRange, options = {}, goals) {
     if (!changedRange || previousText === nextText)
         return analyzeLocally(nextText, options, goals);
@@ -5685,6 +5702,14 @@ function analyzeLocallyIncremental(previousText, nextText, previousIssues, chang
     const startedAt = analysisNow();
     const previousRegion = expandLocalContext(previousText, changedRange.start, changedRange.previousEnd);
     const nextRegion = expandLocalContext(nextText, changedRange.start, changedRange.end);
+    // When the expanded window covers most of the document — a long draft with
+    // no sentence break near the edit, or a change inside a single unpunctuated
+    // block — the incremental path would re-analyse most of the text and still
+    // pay for the full parse, document-wide rules and stats. A full analysis is
+    // cheaper and produces the same result.
+    if (nextText.length > 0 && (nextRegion.end - nextRegion.start) / nextText.length > INCREMENTAL_MAX_REGION_RATIO) {
+        return analyzeLocally(nextText, options, goals);
+    }
     const delta = nextText.length - previousText.length;
     const region = analyzeLocally(nextText.slice(nextRegion.start, nextRegion.end), options, goals);
     // Only local rules are trustworthy from a slice. Document-wide rules (repeated

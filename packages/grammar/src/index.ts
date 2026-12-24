@@ -121,6 +121,24 @@ export function analyzeLocally(text: string, options: GrammarOptions = {}, goals
   return { issues, tone: inferTone(text, document), stats, scores: scoreWriting(stats, issues, goals, text, document), document, ...(diagnostics ? { diagnostics } : {}) };
 }
 
+/** Offset just past the last sentence break in `text.slice(0, limit)`, or 0 when there is none. */
+function lastSentenceBreak(text: string, limit: number) {
+  for (let index = limit - 1; index >= 0; index -= 1) {
+    const char = text[index];
+    if (char === "\n") {
+      let end = index + 1;
+      while (end < limit && /\s/u.test(text[end])) end += 1;
+      return end;
+    }
+    if ((char === "." || char === "!" || char === "?" || char === "…") && index + 1 < limit && /\s/u.test(text[index + 1])) {
+      let end = index + 1;
+      while (end < limit && /\s/u.test(text[end])) end += 1;
+      return end;
+    }
+  }
+  return 0;
+}
+
 function expandLocalContext(text: string, start: number, end: number, contextWindow = 320) {
   const roughStart = Math.max(0, start - contextWindow);
   const roughEnd = Math.min(text.length, end + contextWindow);
@@ -133,22 +151,13 @@ function expandLocalContext(text: string, start: number, end: number, contextWin
   //
   // So widen the search rather than trusting the window. A region that starts
   // at a real sentence boundary is the only start where `^` means anything.
-  const prefix = text.slice(0, Math.max(roughStart, start));
-  const leftMatches = [...text.slice(0, roughStart).matchAll(/(?:[.!?…]\s+|\n\s*)/gu)];
-  const left = leftMatches[leftMatches.length - 1];
-  const safeStart = left && left.index !== undefined
-    ? left.index + left[0].length
-    : lastSentenceBreak(prefix);
+  // The backward scan stops at the first break it meets instead of allocating
+  // every break in the prefix on each keystroke.
+  const left = lastSentenceBreak(text, roughStart);
+  const safeStart = left > 0 ? left : lastSentenceBreak(text, start);
   const right = text.slice(roughEnd).match(/[.!?…](?:\s|$)|\n\s*/u);
   const safeEnd = right?.index !== undefined ? roughEnd + right.index + right[0].length : roughEnd;
   return { start: Math.min(safeStart, start), end: Math.max(Math.min(text.length, safeEnd), end) };
-}
-
-/** Offset just past the last sentence break in `prefix`, or 0 when there is none. */
-function lastSentenceBreak(prefix: string) {
-  const matches = [...prefix.matchAll(/(?:[.!?…]\s+|\n\s*)/gu)];
-  const last = matches[matches.length - 1];
-  return last && last.index !== undefined ? last.index + last[0].length : 0;
 }
 
 export function detectChangedRange(previousText: string, nextText: string) {
@@ -167,6 +176,10 @@ export function detectChangedRange(previousText: string, nextText: string) {
 // A change covering more than this fraction of the document cannot benefit from
 // incremental analysis: there is nothing outside the window worth retaining.
 const INCREMENTAL_MAX_CHANGED_RATIO = 0.5;
+// A window covering more than this fraction of the document leaves too little
+// outside it to retain; the full analysis is cheaper than analysing the window
+// and the whole document's document-wide rules.
+const INCREMENTAL_MAX_REGION_RATIO = 0.8;
 
 export function analyzeLocallyIncremental(
   previousText: string,
@@ -192,6 +205,14 @@ export function analyzeLocallyIncremental(
   const startedAt = analysisNow();
   const previousRegion = expandLocalContext(previousText, changedRange.start, changedRange.previousEnd);
   const nextRegion = expandLocalContext(nextText, changedRange.start, changedRange.end);
+  // When the expanded window covers most of the document — a long draft with
+  // no sentence break near the edit, or a change inside a single unpunctuated
+  // block — the incremental path would re-analyse most of the text and still
+  // pay for the full parse, document-wide rules and stats. A full analysis is
+  // cheaper and produces the same result.
+  if (nextText.length > 0 && (nextRegion.end - nextRegion.start) / nextText.length > INCREMENTAL_MAX_REGION_RATIO) {
+    return analyzeLocally(nextText, options, goals);
+  }
   const delta = nextText.length - previousText.length;
   const region = analyzeLocally(nextText.slice(nextRegion.start, nextRegion.end), options, goals);
   // Only local rules are trustworthy from a slice. Document-wide rules (repeated

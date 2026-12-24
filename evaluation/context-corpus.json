@@ -272,19 +272,19 @@
     "kind": "context-sensitive",
     "register": "professional",
     "goals": { "audience": "professional", "intent": "inform", "tone": "neutral" },
-    "text": "The results is clear and the team are ready.",
+    "text": "The results is clear and the report are ready.",
     "expected": [
       { "ruleId": "grammar-subject-verb-agreement", "category": "grammar", "original": "is" },
       { "ruleId": "grammar-subject-verb-agreement", "category": "grammar", "original": "are" }
     ],
-    "notes": "Two agreement errors in opposite directions in one sentence. Each verb must be judged against its own subject, not against a single document-wide assumption."
+    "notes": "Two agreement errors in opposite directions in one sentence. Each verb must be judged against its own subject, not against a single document-wide assumption. The singular subject is 'report' rather than a collective noun because en-GB collective nouns ('the team are ready') take plural agreement."
   },
   {
     "id": "context-sensitive-agreement-correct-01",
     "kind": "context-sensitive",
     "register": "professional",
     "goals": { "audience": "professional", "intent": "inform", "tone": "neutral" },
-    "text": "The results are clear and the team is ready.",
+    "text": "The results are clear and the report is ready.",
     "expected": [],
     "notes": "The same two subjects with correct agreement. Guards against a rule that only learns one direction."
   },

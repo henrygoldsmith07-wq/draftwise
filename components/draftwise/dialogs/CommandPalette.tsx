@@ -2,7 +2,7 @@
 
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { dispatchPaletteCommand, flattenCommandGroups, groupCommands, rankCommands, resolvePaletteIndex, stepPaletteIndex, type PaletteCommand } from "@/lib/command-palette";
 
@@ -99,9 +99,6 @@ export function CommandPalette({ open, onOpenChange, theme, commands, onRun }: C
       >
         <DialogHeader>
           <DialogTitle>Command palette</DialogTitle>
-          <DialogDescription>
-            Search an action or a draft title, then press Enter to run it.
-          </DialogDescription>
         </DialogHeader>
 
         <div className="palette-body">
@@ -163,7 +160,6 @@ export function CommandPalette({ open, onOpenChange, theme, commands, onRun }: C
             ))}
           </div>
 
-          <p className="palette-hint">↑ ↓ to move · Enter to run · Esc to close</p>
         </div>
       </DialogContent>
     </Dialog>

@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Copy, History, RotateCcw, X } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useDialogFocusTrap } from "@/hooks/useDialogFocusTrap";
 import type { DocumentSnapshot, StoredDocument } from "@/lib/documents";
@@ -145,9 +144,7 @@ export function VersionHistoryView({ document: document, onBack, onRestore, onDu
     <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{diffSummary}</span>
     <div className="full-view-heading">
       <div>
-        <p className="eyebrow">Version history</p>
         <h1>{document.title}</h1>
-        <p>Checkpoints Draftwise saved for this document. Restoring keeps the current draft in history too.</p>
       </div>
       <Button onClick={onBack}><ArrowLeft size={15} /> Back to document</Button>
     </div>
@@ -155,7 +152,7 @@ export function VersionHistoryView({ document: document, onBack, onRestore, onDu
     <div className="history-list">
       <article className="history-entry is-current">
         <div className="history-entry-main">
-          <span className="history-entry-title"><History size={14} /> Current version <Badge className="local-badge">Open</Badge></span>
+          <span className="history-entry-title"><History size={14} /> Current version</span>
           <span className="history-entry-meta">{wordCount(document.draft)} words · edited {formatTimestamp(document.updatedAt)}</span>
           <span className="history-entry-excerpt">{excerptOf(document.draft)}</span>
         </div>
@@ -165,15 +162,15 @@ export function VersionHistoryView({ document: document, onBack, onRestore, onDu
         <div className="empty-suggestions">
           <div className="empty-icon"><History size={22} /></div>
           <h3>No earlier versions yet</h3>
-          <p>Draftwise saves checkpoints before big changes and when you save manually. Keep writing and history will fill in.</p>
+          <p>Checkpoints appear here after big changes and manual saves.</p>
         </div>
       ) : snapshots.map((snapshot) => (
         <article key={snapshot.id} className={`history-entry ${previewId === snapshot.id ? "is-previewing" : ""}`}>
-          <div className="history-entry-main">
+          <button type="button" className="history-entry-main" onClick={() => togglePreview(snapshot.id)} aria-expanded={previewId === snapshot.id} aria-controls={previewId === snapshot.id ? "version-preview-dialog" : undefined}>
             <span className="history-entry-title">{REASON_LABELS[snapshot.reason]} · {formatTimestamp(snapshot.createdAt)}</span>
             <span className="history-entry-meta">{wordCount(snapshot.text)} words</span>
             <span className="history-entry-excerpt">{excerptOf(snapshot.text)}</span>
-          </div>
+          </button>
           <div className="history-entry-actions">
             <Button size="sm" variant="ghost" aria-label={`${previewId === snapshot.id ? "Hide preview" : "Preview"} ${versionLabel(snapshot)}`} aria-expanded={previewId === snapshot.id} aria-controls={previewId === snapshot.id ? "version-preview-dialog" : undefined} onClick={() => togglePreview(snapshot.id)}>{previewId === snapshot.id ? "Hide preview" : "Preview"}</Button>
             {confirmRestoreId === snapshot.id && preview === null ? (

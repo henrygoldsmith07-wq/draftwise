@@ -17,7 +17,7 @@ import { CloudOff } from "lucide-react";
  * already speaks the same message.
  */
 const OFFLINE_MESSAGE =
-  "You are offline. Draftwise keeps checking your draft locally — only AI suggestions need a connection.";
+  "You are offline. Local checks still work; AI suggestions need a connection.";
 
 export function OfflineNotice({ online }: { online: boolean }) {
   return (

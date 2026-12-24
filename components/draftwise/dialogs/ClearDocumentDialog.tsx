@@ -18,7 +18,7 @@ export function ClearDocumentDialog({ open, onOpenChange, onConfirm, theme }: Cl
         <DialogHeader>
           <DialogTitle>Clear this draft?</DialogTitle>
           <DialogDescription>
-            This clears the current draft&apos;s text and review state. The document, its goals and its existing checkpoints stay on this device. Cancel keeps everything unchanged.
+            Clears the draft&apos;s text and review state. The document, goals and checkpoints stay.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

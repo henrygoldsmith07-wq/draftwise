@@ -1,7 +1,7 @@
 "use client";
 
 import { CircleHelp } from "lucide-react";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 interface KeyboardShortcutsOverlayProps {
   open: boolean;
@@ -57,9 +57,6 @@ export function KeyboardShortcutsOverlay({ open, onOpenChange, theme }: Keyboard
             <CircleHelp size={24} />
             <DialogTitle>Keyboard shortcuts</DialogTitle>
           </div>
-          <DialogDescription>
-            Keep your hands on the keyboard while reviewing and writing.
-          </DialogDescription>
         </DialogHeader>
 
         <div className="grid gap-6 py-4">
@@ -78,11 +75,6 @@ export function KeyboardShortcutsOverlay({ open, onOpenChange, theme }: Keyboard
           ))}
         </div>
 
-        <div className="text-sm text-muted-foreground mt-4">
-          Press{" "}
-          <kbd className="keyboard-key">?</kbd>{" "}
-          outside a text field, dialog, or rewrite preview to open this help.
-        </div>
       </DialogContent>
     </Dialog>
   );

@@ -310,7 +310,7 @@ test("help shortcut cannot stack over a dialog or rewrite preview", async () => 
   assert.match(branch[1], /setShortcutsOpen\(true\);/u);
   assert.match(page, /const dialogOpen = settingsOpen \|\| shortcutsOpen \|\| newDraftOpen \|\| clearDataOpen \|\| clearDocumentOpen \|\| paletteOpen \|\| findOpen \|\| conflictOpen;/u);
   assert.doesNotMatch(overlay, /anywhere to open this dialog again/u);
-  assert.match(overlay, /outside a text field, dialog, or rewrite preview/u);
+  assert.match(overlay, /\["Show this help", "\?"\]/u);
 });
 
 test("review shortcuts stand down whenever a dialog owns the keyboard", async () => {

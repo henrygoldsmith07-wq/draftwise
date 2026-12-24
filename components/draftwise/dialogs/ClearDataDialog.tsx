@@ -36,8 +36,7 @@ export function ClearDataDialog({ open, onOpenChange, onConfirm, theme, returnFo
             <DialogTitle>Delete all local data?</DialogTitle>
           </div>
           <DialogDescription>
-            This will permanently delete all your drafts and settings stored in this browser.
-            This action cannot be undone.
+            Deletes all drafts and settings stored in this browser. This cannot be undone.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

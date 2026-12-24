@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MAX_FIND_MATCHES } from "@/lib/find-replace";
@@ -69,9 +69,6 @@ export function FindReplaceDialog({
       <DialogContent className="max-w-lg" data-theme={theme}>
         <DialogHeader>
           <DialogTitle>Find and replace in this draft</DialogTitle>
-          <DialogDescription>
-            Search only the document you are editing. Matches are found in the text as written, never as markup.
-          </DialogDescription>
         </DialogHeader>
 
         <div className="find-replace-form">
@@ -132,7 +129,6 @@ export function FindReplaceDialog({
               region, not text arriving with a newly mounted live region. */}
           <p ref={statusRegionRef} className="sr-only" role="status" aria-live="polite" aria-atomic="true" />
           <p className="find-replace-status" aria-hidden="true">{status}</p>
-          <p className="find-replace-hint">Enter finds the next match, Shift + Enter the previous one.</p>
           {replaceAllCapped ? (
             <p className="find-replace-hint" id="find-replace-limit">
               Only the first {MAX_FIND_MATCHES} matches are listed. Narrow Find to replace any others.

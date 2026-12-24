@@ -32,7 +32,7 @@ test("radio group navigation leaves unrelated keys and empty groups alone", asyn
 test("urgency filters use roving focus and select the visible value", async () => {
   const source = await readFile(workspaceUrl, "utf8");
   const groupStart = source.indexOf('<div className="issue-tabs-list"');
-  const groupEnd = source.indexOf('<p className="issue-tabs-help"', groupStart);
+  const groupEnd = source.indexOf('{props.categoryOptions.length > 0 && (', groupStart);
   const group = groupStart >= 0 && groupEnd > groupStart ? source.slice(groupStart, groupEnd) : "";
 
   assert.ok(group, "the urgency radio group should remain present");

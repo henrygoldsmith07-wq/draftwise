@@ -60,7 +60,7 @@ test("clear-data confirmation, cancellation and lazy Settings mounting stay unch
   ]);
 
   assert.match(dialog, /Delete all local data\?/u);
-  assert.match(dialog, /This action cannot be undone\./u);
+  assert.match(dialog, /This cannot be undone\./u);
   assert.match(dialog, /<Button variant="outline" onClick=\{\(\) => onOpenChange\(false\)\}>Cancel<\/Button>/u);
   assert.match(dialog, /<Button variant="destructive" onClick=\{onConfirm\}>Delete everything<\/Button>/u);
   assert.match(page, /settingsOpen \|\| settingsDialogMounted \? <ProviderSettingsDialog/u);

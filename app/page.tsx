@@ -1536,7 +1536,7 @@ export default function Home() {
                 <Download size={16} aria-hidden="true" />
                 <div>
                   <strong>Keep a copy of your work</strong>
-                  <span>Drafts live only in this browser. Export a backup file you own, then store it somewhere private.</span>
+                  <span>Drafts live only in this browser. Export a backup file you own.</span>
                 </div>
                 <div className="backup-banner-actions">
                   <Button size="sm" onClick={exportBackupFromReminder}>Export backup</Button>

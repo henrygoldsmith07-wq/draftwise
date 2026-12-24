@@ -40,7 +40,6 @@ export function DocumentOverview({ text, stats, goals, style, onJumpToRange }: {
     <section className="document-overview" aria-label="Document overview">
       <div className="document-overview-head">
         <div>
-          <p className="eyebrow">Whole draft</p>
           <h3>{outline.focus}</h3>
           <p className="document-overview-summary">{summary}</p>
         </div>
@@ -353,7 +352,6 @@ export function SuppressedFindings({ suppressed, report, onSelectIssue, onDismis
               ) : null}
             </>
           ) : null}
-          <small>These are real findings. They are hidden to keep the list reviewable, not because they do not matter.</small>
         </div>
       ) : null}
     </div>

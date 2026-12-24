@@ -47,7 +47,6 @@ export function ConflictRecoveryDialog({ open, onOpenChange, record, records, on
           <DialogTitle>Resolve competing drafts</DialogTitle>
           <DialogDescription>
             Another tab saved newer text while this tab had unsaved changes. Both versions are kept until you choose.
-            {all.length > 1 ? " Choose a draft below; the others stay pending." : ""}
           </DialogDescription>
         </DialogHeader>
         {all.length > 1 ? (

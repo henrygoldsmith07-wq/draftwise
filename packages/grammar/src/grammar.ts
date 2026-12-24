@@ -465,6 +465,29 @@ export function findPrecisionGrammarIssues(text: string, preferences: StylePrefe
   // correctly plural in technical and academic registers. A precision rule
   // declines to judge them rather than "fixing" correct prose.
   const AMBIGUOUS_NUMBER_NOUNS = /(?:headquarters|means|economics|statistics|politics|ethics|linguistics|classics|data|media)$/iu;
+  // Subjects that are plural (or number-ambiguous) without ending in -s:
+  // plural pronouns, generic plurals ("the rich get richer"), adjectives
+  // used as plural nouns ("the poor show little interest"), ordinals used
+  // collectively ("the first show courage"), and invariant nouns.
+  const PLURAL_OR_AMBIGUOUS_SUBJECTS = new Set([
+    "i", "you", "we", "they", "first", "second", "third", "fourth", "fifth",
+    "last", "best", "worst", "rest", "most", "least", "following",
+    "poor", "rich", "young", "old", "elderly", "unemployed", "homeless",
+    "blind", "deaf", "disabled", "needy", "wealthy", "brave", "meek",
+    "accused", "dead", "living", "missing", "wounded",
+    "data", "media", "police", "sheep", "deer", "fish", "aircraft", "offspring",
+    "couple", "pair", "youth",
+  ]);
+  // En-GB collective nouns take plural agreement ("Our team show promise"
+  // is correct in London). In en-US the singular is required, so the rule
+  // still fires there.
+  const COLLECTIVE_NOUNS_GB = new Set([
+    "team", "committee", "government", "family", "company", "jury", "audience",
+    "staff", "crew", "council", "board", "parliament", "cabinet", "firm",
+    "group", "class", "club", "party", "band", "orchestra", "choir", "troupe",
+    "public", "press", "management", "workforce", "enemy", "crowd", "majority",
+    "minority",
+  ]);
   const agreementPatterns: Array<[RegExp, Record<string, string>]> = [
     [/\b(he|she|it)\s+(are|were|have|do)\b/giu, { are: "is", were: "was", have: "has", do: "does" }],
     [/\b(they|we|you)\s+(is|was|has|does)\b/giu, { is: "are", was: "were", has: "have", does: "do" }],
@@ -488,6 +511,13 @@ export function findPrecisionGrammarIssues(text: string, preferences: StylePrefe
       const pronounSubject = ["he", "she", "it", "they", "we", "you"].includes(subject.toLocaleLowerCase());
       if (determinerLed && pronounSubject) continue;
       if (determinerLed && AMBIGUOUS_NUMBER_NOUNS.test(subject)) continue;
+      // Plural-by-meaning subjects ("the poor are", "the police have", "the
+      // rest were", "the following are") are correct English even though they
+      // do not end in -s. The lexical-verb loop below already skips them.
+      if (determinerLed && PLURAL_OR_AMBIGUOUS_SUBJECTS.has(subject.toLocaleLowerCase())) continue;
+      // En-GB collective nouns take plural agreement ("the team are ready",
+      // "the government have decided"); en-US requires the singular.
+      if (determinerLed && preferences.dialect !== "en-US" && COLLECTIVE_NOUNS_GB.has(subject.toLocaleLowerCase())) continue;
       const subjectIsPlural = nounLooksPlural(subject);
       // "that"/"this" followed by a verb ending in -s and then "is" is a
       // relative clause ("the rule that applies is simple", "that works is
@@ -577,18 +607,6 @@ export function findPrecisionGrammarIssues(text: string, preferences: StylePrefe
     "demand", "request", "requirement", "proposal", "recommendation",
     "insistence", "order", "preference",
   ]);
-  // Subjects that are plural (or number-ambiguous) without ending in -s:
-  // plural pronouns, generic plurals ("the rich get richer"), adjectives
-  // used as plural nouns ("the poor show little interest"), ordinals used
-  // collectively ("the first show courage"), and invariant nouns.
-  const PLURAL_OR_AMBIGUOUS_SUBJECTS = new Set([
-    "i", "you", "we", "they", "first", "second", "third", "fourth", "fifth",
-    "last", "best", "worst", "rest", "most", "least", "following",
-    "poor", "rich", "young", "old", "elderly", "unemployed", "homeless",
-    "blind", "deaf", "disabled", "needy", "wealthy", "brave", "meek",
-    "accused", "dead", "living", "missing", "wounded",
-    "data", "media", "police", "sheep", "deer", "fish", "aircraft", "offspring",
-  ]);
   // Participial adjectives in subject position ("the delivered work") are
   // adjectives, not subjects: the word after them is the head noun, which
   // this rule must not "correct". Genuine errors with an attributive
@@ -598,14 +616,6 @@ export function findPrecisionGrammarIssues(text: string, preferences: StylePrefe
     "broken", "chosen", "driven", "fallen", "forgotten", "frozen", "given",
     "hidden", "mistaken", "proven", "risen", "stolen", "taken", "written",
     "beaten", "bitten", "shaken", "torn", "worn", "sunken", "swollen",
-  ]);
-  // En-GB collective nouns take plural agreement ("Our team show promise"
-  // is correct in London). In en-US the singular is required, so the rule
-  // still fires there.
-  const COLLECTIVE_NOUNS_GB = new Set([
-    "team", "committee", "government", "family", "company", "jury", "audience",
-    "staff", "crew", "council", "board", "parliament", "cabinet", "firm",
-    "group", "class", "club", "party", "band", "orchestra", "choir", "troupe",
   ]);
   // Words after the candidate that prove it is a noun, not a verb: an
   // infinitive ("the right show to watch"), a coordinator ("show and prove"

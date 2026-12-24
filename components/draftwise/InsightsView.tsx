@@ -193,6 +193,7 @@ export function InsightsView({ analysis, goals, openIssues, tierCounts, progress
               </li>
             ))}
           </ul>
+          <small>Counted from the findings in this draft only. Dismissed suggestions are not counted as fixed.</small>
         </div>
       ) : null}
       {actionable.onlyStyleRemaining ? (

@@ -489,6 +489,13 @@ export function findPrecisionGrammarIssues(text: string, preferences: StylePrefe
       if (determinerLed && pronounSubject) continue;
       if (determinerLed && AMBIGUOUS_NUMBER_NOUNS.test(subject)) continue;
       const subjectIsPlural = nounLooksPlural(subject);
+      // "that"/"this" followed by a verb ending in -s and then "is" is a
+      // relative clause ("the rule that applies is simple", "that works is
+      // enough"), not a plural noun subject: the -s word is the relative
+      // clause's verb. The determiner pattern cannot tell the two apart, so
+      // it declines to judge.
+      const determiner = /^(the|this|that|these|those|my|your|our|their)\b/iu.exec(match[0])?.[1]?.toLocaleLowerCase() ?? "";
+      if ((determiner === "that" || determiner === "this") && subjectIsPlural) continue;
       const pluralVerb = ["are", "were", "have", "do"].includes(verb.toLocaleLowerCase());
       const singularVerb = ["is", "was", "has", "does"].includes(verb.toLocaleLowerCase());
       if ((pluralVerb && subjectIsPlural) || (singularVerb && !subjectIsPlural && !pronounSubject)) continue;
@@ -916,34 +923,18 @@ export function findPrecisionGrammarIssues(text: string, preferences: StylePrefe
   ];
   const EACH_VERB_PATTERN = ["haven't", "don't", "have", "are", "were", "do", ...EACH_BASES].join("|");
   const EACH_TIME_WORDS = new Set(["day", "days", "morning", "evening", "night", "week", "weeks", "month", "months", "year", "years", "time"]);
-  // Base verbs that double as attributive nouns ("study group", "work
-  // email", "think tank"). With no subject words between the keyword and
-  // the verb, such a match may be a noun compound, so it only fires when
-  // the follower proves a verb frame: a determiner, pronoun, preposition,
-  // relative, adverb, another verb, or the end of the clause. Other verbs
-  // (have, want, say) are never attributive nouns and always fire.
-  const NOUNY_VERBS = new Set([
-    "study", "work", "play", "show", "end", "change", "move", "drink",
-    "run", "love", "like", "need", "think", "help", "start", "try",
-    "cover", "take", "find", "drive", "stand", "offer", "keep", "use",
-    "mean", "leave", "build", "stay", "pay", "tell", "fly", "cry", "worry",
+  // A bare "each" before a verb that is also a noun ("each change", "each
+  // build", "each make of car") is usually a determiner + noun phrase, not
+  // the pronoun "each" + verb. Only a direct object after the candidate
+  // proves the verb frame ("each change their mind", "each need a break");
+  // an auxiliary, preposition, relative, conjunction or end of clause is
+  // the noun phrase's own predicate or modifier ("each change is reviewed",
+  // "each change to the document", "each change and each update").
+  const EACH_OBJECT_FOLLOWERS = new Set([
+    "a", "an", "the", "my", "your", "his", "her", "its", "our", "their",
+    "me", "you", "him", "us", "them", "it",
   ]);
-  const EACH_SAFE_FOLLOWERS = new Set([
-    "a", "an", "the", "this", "that", "these", "those", "my", "your",
-    "his", "her", "its", "our", "their", "no", "any", "some", "every",
-    "each", "what", "which", "whose", "whom", "who", "to", "of", "in",
-    "on", "for", "with", "about", "at", "by", "from", "into", "over",
-    "after", "before", "than", "as", "against", "among", "between",
-    "without", "toward", "towards", "under", "through", "and", "or",
-    "but", "not", "never", "always", "often", "usually", "sometimes",
-    "rarely", "still", "just", "already", "ever", "here", "there",
-    "now", "then", "so", "too", "also", "hard", "fast", "well",
-    "better", "best", "worse", "worst", "early", "late", "soon",
-    "long", "far", "much", "more", "most", "less", "little",
-    "clearly", "carefully", "quietly", "quickly", "slowly", "deeply",
-    "highly", "fully", "truly", "really", "me", "you", "him", "us",
-    "them", "it", "nothing", "something", "anything", "everything",
-  ]);
+  const EACH_BASE_VERBS = new Set(EACH_BASES);
   const EACH_TO_SINGULAR: Record<string, string> = { have: "has", are: "is", were: "was", do: "does", "don't": "doesn't", "haven't": "hasn't" };
   for (const match of text.matchAll(new RegExp(`\\b(each|everyone|everybody|anyone|anybody|someone|somebody|nobody|every\\s+one|no\\s+one|any\\s+one|either|neither)\\b((?:\\s+of\\b(?:\\s+(?:the\\b)?[\\p{L}']+){1,3})?)((?:\\s+[\\p{L}']+){0,2}?)\\s+(${EACH_VERB_PATTERN})\\b`, "giu"))) {
     const keyword = (match[1] ?? "").toLocaleLowerCase().replace(/\s+/gu, " ");
@@ -951,6 +942,20 @@ export function findPrecisionGrammarIssues(text: string, preferences: StylePrefe
     const middleWords = (match[3] ?? "").trim().split(/\s+/u).filter(Boolean).map((word) => word.toLocaleLowerCase());
     const verb = match[4] ?? "";
     const verbLower = verb.toLocaleLowerCase();
+    const previousWord = /([\p{L}']+)\s*$/u.exec(contextBefore(text, match.index ?? 0))?.[1]?.toLocaleLowerCase() ?? "";
+    const previousBase = previousWord ? toBaseVerbForm(previousWord) : null;
+    const previousIsVerb = !!previousBase && (VERB_HINTS.has(previousBase) || BASE_FORM_VERBS.has(previousBase) || COMMON_VERBS.has(previousBase));
+    // "each"/"either"/"neither" after a plural subject is distributive
+    // ("they each have a role", "the students each change their mind",
+    // "they either change the settings or leave"): the verb agrees with the
+    // plural subject, not with the distributive. A verb ending in -s before
+    // the keyword ("the report says each have") is not a plural noun.
+    if (previousWord && (keyword === "each" || keyword === "either" || keyword === "neither")) {
+      if (["they", "we", "you"].includes(previousWord)
+        || PLURAL_OR_AMBIGUOUS_SUBJECTS.has(previousWord)
+        || (nounLooksPlural(previousWord) && !previousIsVerb)
+        || (preferences.dialect !== "en-US" && COLLECTIVE_NOUNS_GB.has(previousWord))) continue;
+    }
     if (middleWords.includes("other")) continue;
     // A modal or auxiliary between the keyword and the verb ("nobody could
     // say", "each will have") puts the verb in a verb phrase the
@@ -959,15 +964,19 @@ export function findPrecisionGrammarIssues(text: string, preferences: StylePrefe
     if ((keyword === "each" || keyword === "every") && middleWords.some((word) => EACH_TIME_WORDS.has(word))) continue;
     const lastMiddle = middleWords[middleWords.length - 1] ?? "";
     if (lastMiddle && (nounLooksPlural(lastMiddle) || PLURAL_OR_AMBIGUOUS_SUBJECTS.has(lastMiddle) || AMBIGUOUS_NUMBER_NOUNS.test(lastMiddle))) continue;
-    if ((keyword === "either" || keyword === "neither") && !ofPhrase && middleWords.length === 0 && ["have", "are", "were", "do"].includes(verbLower)
-      && ["i", "you", "he", "she", "it", "we", "they"].includes(nextWordAfter((match.index ?? 0) + match[0].length))) continue;
+    // A bare "either"/"neither" before a verb is an imperative or correlative
+    // conjunction ("either change the settings or leave", "neither confirm
+    // nor deny"), not a pronoun subject. With an "of" phrase or a noun
+    // between ("either of them change", "either option change") the pronoun
+    // reading is clear and the rule still fires.
+    if ((keyword === "either" || keyword === "neither") && middleWords.length === 0 && !ofPhrase) continue;
     const tailWords = (contextBefore(text, match.index ?? 0).toLocaleLowerCase().match(/[\p{L}']+/gu) ?? []).slice(-3);
-    if (tailWords.some((word) => MANDATIVE_GOVERNORS.has(word) || MANDATIVE_NOUNS.has(word))) continue;
+    if (tailWords.some((word) => MANDATIVE_GOVERNORS.has(word) || MANDATIVE_NOUNS.has(word) || MANDATIVE_GOVERNORS.has(toBaseVerbForm(word) ?? ""))) continue;
     const verbStart = (match.index ?? 0) + (match[0]?.lastIndexOf(verb) ?? 0);
     if (verbLower === "were" && inHypotheticalClause(text, verbStart)) continue;
-    if (middleWords.length === 0 && NOUNY_VERBS.has(verbLower)) {
+    if (keyword === "each" && middleWords.length === 0 && !ofPhrase && EACH_BASE_VERBS.has(verbLower)) {
       const follower = nextWordAfter((match.index ?? 0) + match[0].length);
-      if (follower && !EACH_SAFE_FOLLOWERS.has(follower) && !SUBJECT_SLOT_AUX.has(follower) && !verbLike(follower)) continue;
+      if (!EACH_OBJECT_FOLLOWERS.has(follower)) continue;
     }
     const fixed = EACH_TO_SINGULAR[verbLower] ?? toThirdSingular(verbLower);
     pushIssue(issues, makeIssue("grammar-subject-verb-agreement", verbStart, verbStart + verb.length, verb, preserveCase(verb, fixed), "grammar", "high", "Check subject–verb agreement", "The verb should agree with the subject in number.", 0.9, preferences));

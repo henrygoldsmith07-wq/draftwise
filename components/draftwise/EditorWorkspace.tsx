@@ -12,14 +12,11 @@ import {
   PanelRight,
   RotateCw,
   Settings2,
-  ShieldCheck,
-  Target,
   Trash2,
   Undo2,
   WandSparkles,
   Zap,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { HighlightLayer, GoalSelect, ScoreRing, SuggestionCard, type SuggestionCardControls } from "@/components/draftwise/EditorPrimitives";
@@ -30,7 +27,7 @@ import { hasActionableReplacement } from "@/lib/issue-actions";
 import { canRequestClearDocument } from "@/lib/clear-document";
 import { radioGroupFocusIndex } from "@/lib/radio-group";
 import { hasCustomRewriteInstruction, rewriteActionsFor } from "@/lib/rewrite-actions";
-import { type CategoryFilter, type SuggestionState, TIER_DESCRIPTIONS, TIER_LABELS, type TierFilter } from "@/lib/suggestions";
+import { type CategoryFilter, type SuggestionState, TIER_LABELS, type TierFilter } from "@/lib/suggestions";
 import type { AnalysisResult, Dialect, PrioritisedIssue, StylePreferences, WritingGoals, WritingIssue } from "@/packages/types/src";
 import { formatPreferredReplacements, formatTerminologyList, parsePreferredReplacements, parseTerminologyList, terminologyInputKey } from "@/lib/terminology";
 import { lengthProgress, lengthProgressLabel } from "@/lib/goal-progress";
@@ -280,7 +277,6 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
       <section className="editor-column">
         <div className="workspace-heading">
           <div>
-            <p className="eyebrow">Writing workspace</p>
             <h1>Make the next sentence easier.</h1>
           </div>
           <div className="heading-actions">
@@ -291,7 +287,6 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
         </div>
 
         <div className="goal-bar">
-          <div className="goal-bar-label" title="Goals apply to this document only — each draft keeps its own audience, intent and tone."><Target size={15} /><span>Writing goals · this document</span></div>
           <GoalSelect label="Audience" value={props.goals.audience} options={audienceOptions} onChange={(value) => props.onGoalChange({ audience: value as WritingGoals["audience"] })} />
           <GoalSelect label="Intent" value={props.goals.intent} options={intentOptions} onChange={(value) => props.onGoalChange({ intent: value as WritingGoals["intent"] })} />
           <GoalSelect label="Tone" value={props.goals.tone} options={toneOptions} onChange={(value) => props.onGoalChange({ tone: value as WritingGoals["tone"] })} />
@@ -338,7 +333,7 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
               onCommit={(swaps) => props.onGoalChange({ preferredReplacements: swaps })}
             />
           </div>
-          <p className="terminology-hint">Applies to this document only — each draft keeps its own terms. Separate terms with commas; write swaps as “login -&gt; sign in”.</p>
+          <p className="terminology-hint">Separate terms with commas; write swaps as “login -&gt; sign in”.</p>
         </details>
 
         {props.selection.end > props.selection.start ? (
@@ -405,7 +400,6 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
             <textarea ref={registerTextarea} className="editor-input" value={props.draft} onChange={props.onDraftChange} onSelect={props.onSelectionChange} onKeyUp={props.onSelectionChange} onScroll={props.onScroll} spellCheck={false} data-review-guard aria-label="Draft editor" disabled={props.loading} placeholder="Start writing…" />
           </div>
           <div className="editor-footer">
-            <span><Keyboard size={14} /> Select text for rewrite tools</span>
             <span>{props.draft.length.toLocaleString("en-GB")} characters · {Math.ceil(props.draft.length / 4).toLocaleString("en-GB")} tokens</span>
             {/* Mobile only (see .editor-jump): the suggestions sit below the
                 whole editor column on small screens, so review is a blind
@@ -422,21 +416,21 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
             button is never inside an atomic live region. */}
         <p className="sr-only" role="alert">{props.analysisError ? `Error: AI analysis paused: ${props.analysisError}` : ""}</p>
         {props.analysisError ? <div className="analysis-error"><span>AI analysis paused: {props.analysisError}</span><button onClick={props.onOpenSettings} type="button">Review settings</button></div> : null}
-        <div className="workspace-footnote"><span><ShieldCheck size={14} /> No account required</span><span title={props.saveError ?? undefined}>{props.saveError ? "Could not save locally" : props.savedLabel}</span><button onClick={props.onOpenSettings} type="button">Privacy controls</button></div>
+        <div className="workspace-footnote"><span title={props.saveError ?? undefined}>{props.saveError ? "Could not save locally" : props.savedLabel}</span><button onClick={props.onOpenSettings} type="button">Privacy controls</button></div>
       </section>
 
       {props.suggestionsOpen ? (
         <aside id="suggestions" className="suggestions-column" aria-label="Writing suggestions">
           <div className="suggestions-header">
-            <div><p className="eyebrow">Live analysis</p><h2>Suggestions <span>{props.suggestions.report.displayedCount}</span></h2></div>
+            <div><h2>Suggestions <span>{props.suggestions.report.displayedCount}</span></h2></div>
             <Button size="icon-sm" variant="ghost" aria-label={props.suggestionsOpen ? "Collapse suggestions" : "Show suggestions"} aria-expanded={props.suggestionsOpen} onClick={props.onToggleSuggestions}><PanelRight size={17} /></Button>
           </div>
           {props.suggestions.changesWorthMaking > 0 ? (
             <div className="fix-first-banner">
               <strong>{props.suggestions.changesWorthMaking} change{props.suggestions.changesWorthMaking === 1 ? "" : "s"} worth making</strong>
-              <span>{props.suggestions.report.suppressedCount > 0
-                ? `${props.suggestions.report.suppressedCount} lower-value finding${props.suggestions.report.suppressedCount === 1 ? "" : "s"} held back to keep the list focused.`
-                : "High-confidence problems first, then improvements, then preferences."}</span>
+              {props.suggestions.report.suppressedCount > 0 ? (
+                <span>{`${props.suggestions.report.suppressedCount} lower-value finding${props.suggestions.report.suppressedCount === 1 ? "" : "s"} held back to keep the list focused.`}</span>
+              ) : null}
               {props.suggestions.focus && props.suggestions.focus.id !== props.activeIssueId ? (
                 <button type="button" className="fix-first-next" onClick={() => props.onSelectIssue(props.suggestions.focus as PrioritisedIssue)}>
                   Start with “{(props.suggestions.focus.original || props.suggestions.focus.title).trim().slice(0, 30)}” <ArrowDown size={12} />
@@ -447,10 +441,8 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
           <DocumentOverview text={props.draft} stats={props.analysis.stats} goals={props.goals} style={props.style} onJumpToRange={props.onSelectRange} />
           <div className="score-card">
             <div>
-              <p className="score-kicker">Overall writing guide</p>
               <h3>{scoreMessage}</h3>
-              <p className="score-description">A transparent guide built from local signals and suggestions you can review.</p>
-              <div className="tone-row"><span>Tone</span>{props.analysis.tone.map((tone) => <Badge key={tone} className="tone-badge">{tone}</Badge>)}</div>
+              <div className="tone-row"><span>Tone</span><span className="tone-value">{props.analysis.tone.join(" · ")}</span></div>
             </div>
             <ScoreRing score={props.analysis.scores.overall} />
           </div>
@@ -486,7 +478,6 @@ export function EditorWorkspace(props: EditorWorkspaceProps) {
                 All <span>{props.suggestions.report.displayedCount}</span>
               </button>
             </div>
-            <p className="issue-tabs-help">{TIER_DESCRIPTIONS[props.filter === "all" ? "improve" : props.filter]}</p>
           </div>
           {props.categoryOptions.length > 0 && (
             <div className="category-filters" role="group" aria-label="Filter suggestions by kind of problem">

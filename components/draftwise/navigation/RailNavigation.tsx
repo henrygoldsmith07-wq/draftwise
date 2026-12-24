@@ -83,7 +83,6 @@ export function RailNavigation({
       
       {/* Document goals */}
       <div className="rail-context">
-        <span className="rail-eyebrow">Writing goals · this document</span>
         <div className="rail-goal" title={`Audience: ${audience}`}>
           {/* Using target icon here since that's what DraftWise uses */}
           <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

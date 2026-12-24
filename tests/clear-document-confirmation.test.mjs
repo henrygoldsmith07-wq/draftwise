@@ -43,7 +43,7 @@ test("clear-document confirmation preserves cancel, empty, loading and stale-tar
   assert.match(trigger[0], /type="button"/u);
 
   assert.match(dialog, /<DialogTitle>Clear this draft\?<\/DialogTitle>/u);
-  assert.match(dialog, /existing checkpoints stay on this device/u);
+  assert.match(dialog, /The document, goals and checkpoints stay\./u);
   assert.match(dialog, /<Button type="button" variant="outline" onClick=\{\(\) => onOpenChange\(false\)\}>Cancel<\/Button>/u);
   assert.match(dialog, /<Button type="button" variant="destructive" onClick=\{onConfirm\}>Clear draft<\/Button>/u);
   assert.doesNotMatch(dialog, /<form/u);

@@ -63,9 +63,7 @@ export function ExtensionGuide({ onOpenSettings }: { onOpenSettings: () => void 
       <div className="extension-hero">
         <div className="extension-hero-copy">
           <div className="extension-icon"><Puzzle size={24} /></div>
-          <p className="eyebrow">Draftwise extension</p>
           <h1>Helpful, wherever you write.</h1>
-          <p>Bring the same local rules to textareas, inputs, and contenteditable fields across the web. The service worker keeps optional AI requests away from page-facing code.</p>
           <div className="extension-hero-actions">
             <Button onClick={copyFolder} disabled={copyState === "copying"} aria-describedby="extension-copy-status">
               {copyState === "copied" ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}

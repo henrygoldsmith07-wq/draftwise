@@ -12,17 +12,24 @@ const historyUrl = new URL("../components/draftwise/VersionHistoryView.tsx", imp
  * they pin the a11y contract that a regression could quietly drop.
  */
 
-test("backup restore confirmation is a focus-managed alertdialog", async () => {
+test("backup restore confirmation is an inline focus-managed group, not a nested modal", async () => {
   const settings = await readFile(settingsUrl, "utf8");
 
   // It used to be a role="alert" with four paragraphs and three buttons: no
-  // dialog semantics, no focus move, no Escape, focus stranded on the file
-  // input. It is now a proper alertdialog driven by the shared trap.
-  assert.match(settings, /ref=\{restoreDialogRef\}\s+className="writing-profile-transfer-message"\s+role="alertdialog"/u);
-  assert.match(settings, /aria-modal="true"\s+aria-label="Confirm backup restore"\s+tabIndex=\{-1\}/u);
+  // focus move, no Escape, focus stranded on the file input. It then became a
+  // second alertdialog inside the Settings dialog — a modal on a modal. It is
+  // now an inline group inside Settings: Cancel takes focus, Escape cancels
+  // only the confirmation, and focus returns to the file input.
+  assert.match(settings, /className="writing-profile-transfer-message restore-confirm"\s+role="group"\s+aria-label="Confirm backup restore"/u);
+  assert.doesNotMatch(settings, /role="alertdialog"/u, "the confirmation must not nest a second modal inside Settings");
+  assert.doesNotMatch(settings, /aria-modal="true"/u, "the confirmation must not claim its own modal layer");
+  assert.doesNotMatch(settings, /useDialogFocusTrap/u, "the Settings dialog already owns the focus trap");
   assert.doesNotMatch(settings, /className="writing-profile-transfer-message" role="alert"/u);
-  assert.match(settings, /useDialogFocusTrap<HTMLDivElement>\(\s*pendingBackup !== null, closeRestoreConfirm, undefined, restoreCancelRef\)/u);
   assert.match(settings, /const closeRestoreConfirm = useCallback\(\(\) => setPendingBackup\(null\), \[\]\)/u);
+  assert.match(settings, /restoreCancelRef\.current\?\.focus\(\{ preventScroll: true \}\)/u);
+  assert.match(settings, /event\.key !== "Escape"/u);
+  assert.match(settings, /document\.addEventListener\("keydown", onKeyDown, true\)/u);
+  assert.match(settings, /document\.removeEventListener\("keydown", onKeyDown, true\)/u);
 
   // Cancel — the least destructive action and the last button — is named as
   // the initial focus, rather than the first (Replace/Merge) button.

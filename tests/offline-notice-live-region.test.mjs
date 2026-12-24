@@ -44,8 +44,8 @@ test("the live region is visually hidden but the visible banner is aria-hidden",
 
 test("the offline message still explains what keeps working", async () => {
   const source = await readNotice();
-  assert.match(source, /keeps checking your draft locally/u);
-  assert.match(source, /only AI suggestions need a connection/u);
+  assert.match(source, /Local checks still work/u);
+  assert.match(source, /AI suggestions need a connection/u);
 });
 
 test("the region content toggles with the online prop, empty when online", async () => {

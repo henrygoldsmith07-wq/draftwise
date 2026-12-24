@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, Download, Info, ShieldCheck, Trash2, Upload } from "lucide-react";
-import { useDialogFocusTrap } from "@/hooks/useDialogFocusTrap";
 import { Button } from "@/components/ui/button";
 import { AppInstallSection } from "@/components/draftwise/AppInstallSection";
 import type { InstallState } from "@/hooks/useInstallPrompt";
@@ -189,14 +188,30 @@ export function ProviderSettingsDialog({
   // The result region stays empty during the asynchronous restore. This
   // derived text feeds a separate listener and clears for the existing result.
   const restoreWaitingMessage = restoring ? "Restore in progress. Please wait." : "";
-  // The restore confirmation replaces a passive alert with a real alertdialog:
-  // it traps focus while a decision is pending, opens on Cancel (the safe
-  // choice, not the first button in the list), closes on Escape, and hands
-  // focus back to the file input the writer used when it disappears.
+  // The restore confirmation is an inline group inside Settings, not a second
+  // modal: it opens on Cancel (the safe choice, not the first button in the
+  // list), cancels on Escape without closing Settings, and hands focus back to
+  // the file input the writer used when it disappears.
   const closeRestoreConfirm = useCallback(() => setPendingBackup(null), []);
   const restoreCancelRef = useRef<HTMLButtonElement | null>(null);
-  const restoreDialogRef = useDialogFocusTrap<HTMLDivElement>(
-    pendingBackup !== null, closeRestoreConfirm, undefined, restoreCancelRef);
+  const restoreReturnFocusRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (pendingBackup === null) return;
+    restoreReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    restoreCancelRef.current?.focus({ preventScroll: true });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeRestoreConfirm();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      const target = restoreReturnFocusRef.current;
+      if (target?.isConnected) target.focus({ preventScroll: true });
+    };
+  }, [pendingBackup, closeRestoreConfirm]);
   const exportBackup = (withoutSecrets = false) => {
     const builder = withoutSecrets ? buildSecretsFreeBackup : buildBackup;
     let exportedCount = 0;
@@ -259,7 +274,7 @@ export function ProviderSettingsDialog({
         if (renamed > 0) parts.push(`${renamed} kept as titled ${renamed === 1 ? "copy" : "copies"} (same identity, different text)`);
         if (skipped > 0) parts.push(`${skipped} already here`);
         setPendingBackup(null);
-        setBackupMessage(`Merged into your library: ${parts.join(", ")}. Your current documents, settings and activity were left untouched.`);
+        setBackupMessage(`Merged into your library: ${parts.join(", ")}. Your current documents were left untouched.`);
       }
     }).catch(() => {
       setRestoring(false);
@@ -286,12 +301,11 @@ export function ProviderSettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="settings-dialog" data-theme={theme}>
+      <DialogContent className="settings-dialog" data-theme={theme} onEscapeKeyDown={(event) => { if (pendingBackup !== null) { event.preventDefault(); closeRestoreConfirm(); } }}>
         <DialogHeader>
           <DialogTitle>Provider & privacy</DialogTitle>
           <DialogDescription>
-            Local checks run on this device. If AI is enabled, selected chunks go directly to your configured provider.
-            Classifier triage is off unless you fill in an endpoint below. Draftwise does not proxy or store those requests.
+            Local checks run on this device. AI requests go straight to your provider.
           </DialogDescription>
         </DialogHeader>
 
@@ -299,7 +313,7 @@ export function ProviderSettingsDialog({
           <div className="settings-row settings-row-toggle">
             <div>
               <strong>Enable AI suggestions</strong>
-              <span>One setting controls AI analysis and rewrites. Turning it off cancels active requests and clears the AI result cache.</span>
+              <span>Controls AI analysis and rewrites.</span>
             </div>
             <Switch checked={aiEnabled} onCheckedChange={onAiEnabledChange} aria-label="Enable AI suggestions" />
           </div>
@@ -327,7 +341,6 @@ export function ProviderSettingsDialog({
 
           <div className="settings-connection">
             <Button size="sm" variant="outline" onClick={runConnectionTest} disabled={testingConnection}>{testingConnection ? "Testing…" : "Test connection"}</Button>
-            {connectionTest ? null : <span className="connection-hint">Checks the URL and key against the provider&apos;s model list. No draft text is sent.</span>}
             {/* The live region is always in the DOM and updates its text; a
                 region mounted together with its first message is often missed. */}
             <span role="status" aria-live="polite" className={connectionTest ? (connectionTest.ok ? "connection-ok" : "connection-error") : "connection-status"}>{connectionTest?.message ?? ""}</span>
@@ -343,8 +356,8 @@ export function ProviderSettingsDialog({
           <div className="settings-callout">
             <ShieldCheck size={18} />
             <div>
-              <strong>Explicit paths, and nothing sends by default</strong>
-              <span>Local checks stay on-device. A classifier receives excerpts for routing only if you configure one; your provider receives only chunks selected for AI review.</span>
+              <strong>Nothing sends by default</strong>
+              <span>Local checks stay on-device. Only endpoints you configure receive excerpts.</span>
             </div>
           </div>
 
@@ -373,7 +386,7 @@ export function ProviderSettingsDialog({
             <ShieldCheck size={18} />
             <div>
               <strong>Optional classifier triage <em>off by default</em></strong>
-              <span>Local rules run first. If you fill in an endpoint below, only unresolved, redacted excerpts go there; it returns a label and confidence, never a rewrite. Selected ai-needed chunks then reach your provider. Leave this empty and nothing is sent to any classifier.</span>
+              <span>Local rules run first. A configured classifier receives only unresolved, redacted excerpts and returns a label, never a rewrite.</span>
             </div>
           </div>
 
@@ -405,7 +418,6 @@ export function ProviderSettingsDialog({
                 <option value="en-GB">British English</option>
                 <option value="en-US">US English</option>
               </select>
-              <em>The current draft has its own English control in the editor.</em>
             </label>
             <label className="field-label">
               <span>Passive voice</span>
@@ -428,7 +440,7 @@ export function ProviderSettingsDialog({
           <div className="writing-profile">
             <div className="writing-profile-heading">
               <strong>Writing profile</strong>
-              <span>What Draftwise has learned from how you use suggestions, on this device only. Dismissing the same kind three times holds it back; accepting the same kind five times keeps it in view. Every entry is editable and removable — nothing here is automatic or hidden.</span>
+              <span>What Draftwise has learned from your suggestions, on this device only.</span>
             </div>
             {style.learned?.length ? (
               <div className="writing-profile-list">
@@ -455,7 +467,7 @@ export function ProviderSettingsDialog({
                 ))}
               </div>
             ) : (
-              <p className="writing-profile-empty">Nothing learned yet. When you repeatedly dismiss or reduce a suggestion type, it appears here so you can see exactly what changed.</p>
+              <p className="writing-profile-empty">Nothing learned yet.</p>
             )}
             {style.personalDictionary.length ? (
               <div className="writing-profile-dictionary">
@@ -476,7 +488,7 @@ export function ProviderSettingsDialog({
           <div className="writing-profile">
             <div className="writing-profile-heading">
               <strong>Backup & restore</strong>
-              <span>Your whole library — every document with its goals and history, settings, and writing activity — as one file. The full backup includes your API keys so a restore brings back a working app; keep that file somewhere private. Prefer the no-secrets file for cloud drives — every document restores, you just re-enter two keys.</span>
+              <span>Every document, setting and activity record in one file. Full backups include your API keys; keep that file private.</span>
             </div>
             <div className="writing-profile-transfer">
               <Button size="sm" variant="outline" onClick={() => exportBackup(false)}><Download size={13} /> Export backup</Button>
@@ -486,23 +498,20 @@ export function ProviderSettingsDialog({
                 <input type="file" accept=".json,application/json" onChange={(event) => { const file = event.target.files?.[0]; if (file) importBackupFile(file); event.target.value = ""; }} />
               </label>
             </div>
-            <p className="backup-age">{backupWorkspace.lastBackupAt ? `Last backup download started ${formatRelativeTime(backupWorkspace.lastBackupAt)}.` : "No backup download started yet. Your words live only in this browser."}</p>
+            <p className="backup-age">{backupWorkspace.lastBackupAt ? `Last backup download started ${formatRelativeTime(backupWorkspace.lastBackupAt)}.` : "No backup yet."}</p>
             {/* Keep the waiting listener mounted before the confirmation and
                 result regions change, so the wait itself is announced. */}
             <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{restoreWaitingMessage}</span>
             {pendingBackup ? (
               <div
-                ref={restoreDialogRef}
-                className="writing-profile-transfer-message"
-                role="alertdialog"
-                aria-modal="true"
+                className="writing-profile-transfer-message restore-confirm"
+                role="group"
                 aria-label="Confirm backup restore"
-                tabIndex={-1}
               >
                 <span>Restore {pendingBackup.backup.documents.length} {pendingBackup.backup.documents.length === 1 ? "document" : "documents"} from {displayBackupDate(pendingBackup.backup.exportedAt)}?</span>
                 {pendingBackup.warnings.map((warning) => <span key={warning}>{warning}</span>)}
-                <span><strong>Merge into library</strong> adds the documents from the backup alongside your current ones — settings, activity and open draft untouched. Documents already here with identical text are skipped; same identity but different text is kept as a titled copy. Nothing is removed and nothing reloads.</span>
-                <span><strong>Replace everything</strong> swaps every current document, setting, and activity record — including API keys — and reloads Draftwise. Export a backup of your current work first if you might want it back.</span>
+                <span><strong>Merge into library</strong> adds the backup&apos;s documents alongside yours. Settings, activity and the open draft stay; identical documents are skipped.</span>
+                <span><strong>Replace everything</strong> swaps all documents, settings and activity — including API keys — and reloads Draftwise.</span>
                 <span>
                   <Button size="sm" variant="outline" disabled={restoring} onClick={() => confirmRestore("merge")}>{restoring ? "Merging…" : "Merge into library"}</Button>{' '}
                   <Button size="sm" variant="outline" disabled={restoring} onClick={() => confirmRestore("replace")}>{restoring ? "Restoring…" : "Replace everything"}</Button>{' '}
@@ -517,7 +526,7 @@ export function ProviderSettingsDialog({
 
           <div className="settings-footnote">
             <Info size={14} />
-            No account or analytics are required. Classifier triage is off until you enter an endpoint above, and nothing leaves this device while AI is off. Clearing local data removes the draft, preferences, credentials, and local analysis cache.
+            No account or analytics. Nothing leaves this device while AI is off.
           </div>
         </div>
 

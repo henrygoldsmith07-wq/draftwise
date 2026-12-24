@@ -116,7 +116,7 @@ test("the writer is told when the network is gone, and what still works", () => 
   // on a train".
   const notice = read("components/draftwise/OfflineNotice.tsx");
   assert.match(notice, /offline-notice/u);
-  assert.match(notice, /keeps checking your draft locally/u);
+  assert.match(notice, /Local checks still work/u);
   assert.match(notice, /role="status"/u);
   assert.match(read("hooks/useOnlineStatus.ts"), /navigator\.onLine/u);
 });

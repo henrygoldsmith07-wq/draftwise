@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 interface NewDraftDialogProps {
   open: boolean;
@@ -29,9 +29,6 @@ export function NewDraftDialog({ open, onOpenChange, onConfirm, theme }: NewDraf
       <DialogContent data-theme={theme}>
         <DialogHeader>
           <DialogTitle>New document</DialogTitle>
-          <DialogDescription>
-            Create a blank draft to start writing. Your words stay private on this device.
-          </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit}>
           <div className="grid gap-4 py-4">

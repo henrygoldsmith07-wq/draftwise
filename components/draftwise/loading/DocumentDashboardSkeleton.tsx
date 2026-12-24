@@ -17,9 +17,7 @@ export function DocumentDashboardSkeleton() {
       <section className="full-view" aria-busy="true" aria-label="Document library">
         <div className="full-view-heading">
           <div>
-            <span className="skeleton-line w-24 mb-2" data-testid="skeleton-eyebrow" />
-            <span className="skeleton-line w-72" data-testid="skeleton-title" />
-            <span className="skeleton-line w-96 mt-3" data-testid="skeleton-description" />
+            <span className="skeleton-line title-skeleton" data-testid="skeleton-title" />
           </div>
           <div className="heading-actions">
             <span className="skeleton-line w-28" data-testid="skeleton-actions" />

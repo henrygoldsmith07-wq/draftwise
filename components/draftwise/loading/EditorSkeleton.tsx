@@ -19,7 +19,6 @@ export function EditorSkeleton() {
         <section className="editor-column" aria-hidden="true">
           <div className="workspace-heading">
             <div>
-              <span className="skeleton-line w-28 mb-2" />
               <span className="skeleton-line w-80" />
             </div>
             <div className="heading-actions">
@@ -70,7 +69,6 @@ export function EditorSkeleton() {
         <aside className="suggestions-column" aria-label="Suggestions panel loading" aria-hidden="true">
           <div className="suggestions-header">
             <div>
-              <span className="skeleton-line w-24 mb-2" />
               <span className="skeleton-line w-40" />
             </div>
             <span className="skeleton-line w-7" />

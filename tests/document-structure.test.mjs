@@ -185,7 +185,7 @@ test("a long unterminated token is parsed in bounded time", () => {
   // base64 blob), which is quadratic on the keystroke path. Capping the body at
   // 400 chars bounds that expansion. A pure token is the shape that triggers
   // it: the very first match attempt walks the whole run looking for a period.
-  const token = "a".repeat(12_000);
+  const token = "a".repeat(24_000);
   const unbounded = /(?=\S)[^.!?…\n]*?[.!?…]+(?=\s|$)/gu;
 
   const elapsed = (work) => {
@@ -193,14 +193,24 @@ test("a long unterminated token is parsed in bounded time", () => {
     work();
     return performance.now() - startedAt;
   };
-  const median = (work, runs = 3) => {
+  // Use the fastest sample, not the median: the bounded parse takes well under
+  // 1 ms, so one scheduling pause on a busy machine inflates a median sample
+  // by tens of milliseconds and flips the comparison. The fastest of several
+  // runs is the least-interfered estimate of the real cost.
+  const fastest = (work, runs = 3) => {
     elapsed(work); // warm up
-    const samples = Array.from({ length: runs }, () => elapsed(work)).sort((a, b) => a - b);
-    return samples[Math.floor(samples.length / 2)];
+    let best = Infinity;
+    for (let i = 0; i < runs; i += 1) best = Math.min(best, elapsed(work));
+    return best;
   };
-  // Compare medians in one run so the check is independent of machine speed.
-  const parseMs = median(() => parseDocument(token));
-  const unboundedMs = median(() => [...token.matchAll(unbounded)]);
+  const parseMs = fastest(() => parseDocument(token));
+  const unboundedMs = fastest(() => [...token.matchAll(unbounded)]);
+  // Absolute budget with generous headroom for a loaded runner: the bounded
+  // parse is ~0.1 ms at this size, while the old quadratic pattern takes
+  // ~200 ms. A quadratic regression fails both checks.
+  assert.ok(parseMs < 250, `bounded parse took ${parseMs.toFixed(1)}ms (budget 250ms)`);
+  // Compare in one run so the check is independent of machine speed; at this
+  // size the quadratic pattern is ~1000x slower, so load cannot flip the ratio.
   assert.ok(parseMs < unboundedMs / 2, `parse ${parseMs.toFixed(1)}ms should beat the old quadratic pattern ${unboundedMs.toFixed(1)}ms`);
 
   const doc = parseDocument(token);

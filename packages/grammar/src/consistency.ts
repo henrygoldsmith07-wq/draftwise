@@ -99,6 +99,8 @@ const NUMBER_WORDS = ["one", "two", "three", "four", "five", "six", "seven", "ei
 /** Digit forms that count as the other half of the number-format rule. */
 const NUMBER_DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
 
+const NUMBER_WORD_SET = new Set(NUMBER_WORDS);
+
 /**
  * The digit form of each number word.
  *
@@ -167,16 +169,26 @@ function isWhitespaceGap(text: string, from: number, to: number): boolean {
   return true;
 }
 
+interface FormIndex {
+  starts: number[];
+  ends: number[];
+  lowers: string[];
+  counts: Map<string, number>;
+}
+
 /**
- * One pass over the draft collects every occurrence of every form the rules
- * below ask about. It used to run a separate full-text regex per form, around
- * 240 scans of the whole document, which dominated this pass on long drafts.
- * Tokens are maximal ASCII word runs, the same boundaries the regex word
- * boundary uses, and a multi-word form only matches when the gaps between its
- * words are whitespace, the same condition the regex whitespace run enforces.
+ * One pass over the draft counts every form the rules below ask about. It
+ * used to run a separate full-text regex per form, around 240 scans of the
+ * whole document, which dominated this pass on long drafts. Tokens are
+ * maximal ASCII word runs, the same boundaries the regex word boundary uses,
+ * and a multi-word form only matches when the gaps between its words are
+ * whitespace, the same condition the regex whitespace run enforces.
+ *
+ * Only counts are kept here. Occurrences are collected afterwards for the few
+ * forms that actually get flagged, so a clean draft allocates no occurrence
+ * objects at all.
  */
-function buildOccurrenceIndex(text: string): Map<string, Occurrence[]> {
-  const index = new Map<string, Occurrence[]>();
+function buildFormIndex(text: string): FormIndex {
   const starts: number[] = [];
   const ends: number[] = [];
   const lowers: string[] = [];
@@ -194,17 +206,18 @@ function buildOccurrenceIndex(text: string): Map<string, Occurrence[]> {
     lowers.push(text.slice(start, position).toLowerCase());
   }
 
-  const record = (form: string, start: number, end: number) => {
-    const occurrences = index.get(form) ?? [];
-    occurrences.push({ start, end, value: text.slice(start, end) });
-    index.set(form, occurrences);
-  };
-
+  const counts = new Map<string, number>();
+  const bump = (form: string) => counts.set(form, (counts.get(form) ?? 0) + 1);
   for (let token = 0; token < starts.length; token += 1) {
     const lower = lowers[token];
     const singleForms = SINGLE_WORD_FORMS.get(lower);
     if (singleForms) {
-      for (const form of singleForms) record(form, starts[token], ends[token]);
+      for (const form of singleForms) {
+        // A number word used to count something specific is fine. Only count
+        // it when no percent sign follows, matching the number-format rule.
+        if (NUMBER_WORD_SET.has(form) && text[ends[token]] === "%") continue;
+        bump(form);
+      }
     }
     const multiForms = MULTI_WORD_FORMS.get(lower);
     if (!multiForms) continue;
@@ -218,25 +231,53 @@ function buildOccurrenceIndex(text: string): Map<string, Occurrence[]> {
           break;
         }
       }
-      if (!matched) continue;
-      const start = starts[token];
-      const end = ends[token + words.length - 1];
-      const existing = index.get(spec.form);
-      if (existing?.length && start < existing[existing.length - 1].end) continue;
-      record(spec.form, start, end);
+      if (matched) bump(spec.form);
     }
   }
-  return index;
+  return { starts, ends, lowers, counts };
 }
 
-function countForms(index: Map<string, Occurrence[]>, forms: string[]): Map<string, Occurrence[]> {
-  const found = new Map<string, Occurrence[]>();
+function countForms(index: FormIndex, forms: string[]): Map<string, number> {
+  const found = new Map<string, number>();
   for (const form of forms) {
-    const occurrences = index.get(form);
-    if (occurrences?.length) found.set(form, occurrences);
+    const count = index.counts.get(form);
+    if (count) found.set(form, count);
   }
   return found;
 }
+
+function collectOccurrences(text: string, index: FormIndex, form: string, skipPercent = false): Occurrence[] {
+  const words = form.toLowerCase().split(" ");
+  const occurrences: Occurrence[] = [];
+  if (words.length === 1) {
+    const lower = words[0];
+    for (let token = 0; token < index.lowers.length; token += 1) {
+      if (index.lowers[token] !== lower) continue;
+      const start = index.starts[token];
+      const end = index.ends[token];
+      if (skipPercent && text[end] === "%") continue;
+      occurrences.push({ start, end, value: text.slice(start, end) });
+    }
+    return occurrences;
+  }
+  for (let token = 0; token + words.length <= index.lowers.length; token += 1) {
+    if (index.lowers[token] !== words[0]) continue;
+    let matched = true;
+    for (let offset = 1; offset < words.length; offset += 1) {
+      if (index.lowers[token + offset] !== words[offset] || !isWhitespaceGap(text, index.ends[token + offset - 1], index.starts[token + offset])) {
+        matched = false;
+        break;
+      }
+    }
+    if (!matched) continue;
+    const start = index.starts[token];
+    const end = index.ends[token + words.length - 1];
+    occurrences.push({ start, end, value: text.slice(start, end) });
+    token += words.length - 1;
+  }
+  return occurrences;
+}
+
 /**
  * Decide whether a set of variants is genuinely mixed, and if so which form to
  * flag. A family is only inconsistent when a second form appears at least once
@@ -244,18 +285,17 @@ function countForms(index: Map<string, Occurrence[]>, forms: string[]): Map<stri
  * without punishing a deliberate choice made once.
  */
 function resolveInconsistency(
-  families: Map<string, Occurrence[]>,
+  families: Map<string, number>,
   minimumDominance = 2,
 ): { keep: string; flag: string; keepCount: number; flagCount: number } | null {
   if (families.size < 2) return null;
-  const ranked = [...families.entries()].sort((left, right) => right[1].length - left[1].length);
-  const [keep, keepEntries] = ranked[0];
-  const [flag, flagEntries] = ranked[1];
-  if (keepEntries.length < minimumDominance) return null;
-  if (keepEntries.length <= flagEntries.length) return null;
-  return { keep, flag, keepCount: keepEntries.length, flagCount: flagEntries.length };
+  const ranked = [...families.entries()].sort((left, right) => right[1] - left[1]);
+  const [keep, keepCount] = ranked[0];
+  const [flag, flagCount] = ranked[1];
+  if (keepCount < minimumDominance) return null;
+  if (keepCount <= flagCount) return null;
+  return { keep, flag, keepCount, flagCount };
 }
-
 /**
  * The most frequent English words, which can never be a mis-capitalised name.
  *
@@ -283,7 +323,7 @@ export function findConsistencyIssues(
 ): WritingIssue[] {
   const issues: WritingIssue[] = [];
   const claimed = new Uint8Array(text.length);
-  const index = buildOccurrenceIndex(text);
+  const index = buildFormIndex(text);
 
   /** Never flag overlapping spans: the same word cannot be two kinds of drift. */
   const isFree = (start: number, end: number) => {
@@ -310,13 +350,24 @@ export function findConsistencyIssues(
     }
   };
 
+  const occurrenceCache = new Map<string, Occurrence[]>();
+  const percentOccurrenceCache = new Map<string, Occurrence[]>();
+  const occurrencesFor = (form: string, skipPercent = false) => {
+    const cache = skipPercent ? percentOccurrenceCache : occurrenceCache;
+    const cached = cache.get(form);
+    if (cached) return cached;
+    const collected = collectOccurrences(text, index, form, skipPercent);
+    cache.set(form, collected);
+    return collected;
+  };
+
   // 1. Spelling variants: colour/color, organisation/organization, and so on.
   for (const family of SPELLING_VARIANTS) {
     const forms = countForms(index, family);
     const decision = resolveInconsistency(forms);
     if (!decision) continue;
     flagOccurrences(
-      forms.get(decision.flag) ?? [],
+      occurrencesFor(decision.flag),
       decision.keep,
       "consistency-spelling-variant",
       "Mixed spelling in this draft",
@@ -332,7 +383,7 @@ export function findConsistencyIssues(
     const decision = resolveInconsistency(forms, 2);
     if (!decision) continue;
     flagOccurrences(
-      forms.get(decision.flag) ?? [],
+      occurrencesFor(decision.flag),
       decision.keep,
       "consistency-ise-ize",
       "Mixed -ise and -ize endings",
@@ -348,7 +399,7 @@ export function findConsistencyIssues(
     const decision = resolveInconsistency(forms, 2);
     if (!decision) continue;
     flagOccurrences(
-      forms.get(decision.flag) ?? [],
+      occurrencesFor(decision.flag),
       decision.keep,
       "consistency-synonym-drift",
       "Two words for the same thing",
@@ -362,12 +413,10 @@ export function findConsistencyIssues(
   //     shorter form is also in use, so this stays a consistency rule rather
   //     than a second conciseness rule.
   for (const [wordy, plain] of WORDY_VARIANTS) {
-    const wordyOccurrences = index.get(wordy);
-    if (!wordyOccurrences?.length) continue;
-    const plainOccurrences = index.get(plain);
-    if (!plainOccurrences?.length) continue;
+    if (!index.counts.get(wordy)) continue;
+    if (!index.counts.get(plain)) continue;
     flagOccurrences(
-      wordyOccurrences,
+      occurrencesFor(wordy),
       plain,
       "consistency-synonym-drift",
       "The long way round",
@@ -379,19 +428,19 @@ export function findConsistencyIssues(
 
   // 4. Numbers written as words in some places and digits in others.
   const digitNumbers = countForms(index, NUMBER_DIGITS);
-  const wordNumbers = new Map<string, Occurrence[]>();
+  const wordNumbers = new Map<string, number>();
   for (const number of NUMBER_WORDS) {
     // A number word used to count something specific is fine. Only flag it
     // when a digit sits in the same document for the same small magnitude.
-    const occurrences = (index.get(number) ?? []).filter((occurrence) => text[occurrence.end] !== "%");
-    if (occurrences.length) wordNumbers.set(number, occurrences);
+    const count = index.counts.get(number);
+    if (count) wordNumbers.set(number, count);
   }
   const numberDecision = resolveInconsistency(wordNumbers, 3);
   if (numberDecision && digitNumbers.size >= 2) {
     const replacement = NUMBER_WORD_DIGITS[numberDecision.flag];
     if (replacement) {
       flagOccurrences(
-        wordNumbers.get(numberDecision.flag) ?? [],
+        occurrencesFor(numberDecision.flag, true),
         replacement,
         "consistency-number-format",
         "Numbers switch between words and digits",

@@ -128,15 +128,28 @@ function boundedEditDistance(left: string, right: string, limit = 2) {
   return previous[right.length];
 }
 
-function spellingKey(word: string, preferences: StylePreferences) {
-  return `${preferences.dialect}:${word.toLocaleLowerCase()}`;
+interface SpellingContext {
+  preferences: StylePreferences;
+  personal: Set<string> | null;
+  names: Set<string> | null;
+  known: Map<string, boolean>;
 }
 
-function dictionaryHas(word: string, preferences: StylePreferences) {
-  const lower = word.toLocaleLowerCase().normalize("NFC");
-  return SPELLING_WORDS.has(lower)
-    || preferences.personalDictionary?.some((value) => value.toLocaleLowerCase().normalize("NFC") === lower)
-    || preferences.names?.some((value) => value.toLocaleLowerCase().normalize("NFC") === lower);
+function createSpellingContext(preferences: StylePreferences): SpellingContext {
+  const personal = preferences.personalDictionary?.length
+    ? new Set(preferences.personalDictionary.map((value) => value.toLocaleLowerCase().normalize("NFC")))
+    : null;
+  const names = preferences.names?.length
+    ? new Set(preferences.names.map((value) => value.toLocaleLowerCase().normalize("NFC")))
+    : null;
+  return { preferences, personal, names, known: new Map() };
+}
+
+function dictionaryHas(lower: string, context: SpellingContext) {
+  if (SPELLING_WORDS.has(lower)) return true;
+  if (context.personal?.has(lower)) return true;
+  if (context.names?.has(lower)) return true;
+  return false;
 }
 
 // English derivational/inflectional suffixes. Stripping these lets the lexicon
@@ -159,37 +172,43 @@ const DERIVATIONAL_SUFFIXES = [
 // it unconditionally is what let "moved" reach "move" and "measured" reach
 // "measure", and it also let "message" reach "mesage" and so match "receeve",
 // silently suppressing a real typo.
-function stemVariants(stem: string): string[] {
-  const variants = new Set<string>();
-  const add = (value: string) => { if (value.length >= 3) variants.add(value); };
-  add(stem);
-  if (/c$|[bdfglmnprstvz]$/u.test(stem)) add(`${stem}e`);
-  if (/(.)\1$/u.test(stem)) add(stem.slice(0, -1));
-  if (stem.endsWith("i")) add(`${stem.slice(0, -1)}y`);
-  return [...variants];
-}
-
-function inflectionRoots(lower: string) {
-  const roots = new Set<string>();
-  const add = (value: string) => { if (value.length >= 3) roots.add(value); };
-  if (lower.endsWith("ies")) add(`${lower.slice(0, -3)}y`);
-  if (lower.endsWith("ves")) { add(`${lower.slice(0, -3)}f`); add(`${lower.slice(0, -3)}fe`); }
+function hasKnownInflectionRoot(lower: string, context: SpellingContext) {
+  if (lower.endsWith("ies")) {
+    const root = lower.slice(0, -3) + "y";
+    if (root.length >= 3 && dictionaryHas(root, context)) return true;
+  }
+  if (lower.endsWith("ves")) {
+    const stem = lower.slice(0, -3);
+    if (stem.length >= 2 && dictionaryHas(stem + "f", context)) return true;
+    if (stem.length >= 1 && dictionaryHas(stem + "fe", context)) return true;
+  }
   for (const suffix of DERIVATIONAL_SUFFIXES) {
     if (!lower.endsWith(suffix) || lower.length - suffix.length < 3) continue;
-    for (const variant of stemVariants(lower.slice(0, -suffix.length))) add(variant);
+    const stem = lower.slice(0, -suffix.length);
+    if (dictionaryHas(stem, context)) return true;
+    if (/c$|[bdfglmnprstvz]$/u.test(stem) && dictionaryHas(stem + "e", context)) return true;
+    if (/(.)\1$/u.test(stem)) {
+      const single = stem.slice(0, -1);
+      if (single.length >= 3 && dictionaryHas(single, context)) return true;
+    }
+    if (stem.endsWith("i")) {
+      const y = stem.slice(0, -1) + "y";
+      if (y.length >= 3 && dictionaryHas(y, context)) return true;
+    }
   }
-  return roots;
+  return false;
 }
 
-function isKnownSpelling(word: string, preferences: StylePreferences) {
-  const lower = word.toLocaleLowerCase().normalize("NFC");
-  const asciiContraction = lower.replaceAll("’", "'");
-  if (dictionaryHas(lower, preferences) || CONTRACTIONS.has(asciiContraction)) return true;
-  const possessive = lower.match(/^(.+?)(?:['’]s|s['’])$/u);
-  if (possessive?.[1] && dictionaryHas(possessive[1], preferences)) return true;
-  const parts = lower.split(/[’'-]/u).filter(Boolean);
-  if (parts.length > 1 && parts.every((part) => part === "s" || dictionaryHas(part, preferences))) return true;
-  return [...inflectionRoots(lower)].some((root) => dictionaryHas(root, preferences));
+function isKnownSpelling(lower: string, context: SpellingContext) {
+  const asciiContraction = lower.includes("’") ? lower.replaceAll("’", "'") : lower;
+  if (dictionaryHas(lower, context) || CONTRACTIONS.has(asciiContraction)) return true;
+  if (lower.includes("'") || lower.includes("’") || lower.includes("-")) {
+    const possessive = lower.match(/^(.+?)(?:['’]s|s['’])$/u);
+    if (possessive?.[1] && dictionaryHas(possessive[1], context)) return true;
+    const parts = lower.split(/[’'-]/u).filter(Boolean);
+    if (parts.length > 1 && parts.every((part) => part === "s" || dictionaryHas(part, context))) return true;
+  }
+  return hasKnownInflectionRoot(lower, context);
 }
 
 function keyboardPenalty(left: string, right: string) {
@@ -260,15 +279,19 @@ function hasTypoShape(word: string, candidate: string) {
   return false;
 }
 
-export function suggestSpelling(word: string, preferences: GrammarOptions = {}) {
-  const merged = mergePreferences(preferences);
-  const lower = word.toLocaleLowerCase().normalize("NFC");
-  const key = spellingKey(word, merged);
+function suggestSpellingWithContext(word: string, lower: string, context: SpellingContext): string | null {
   const typo = TYPO_FIXES[lower];
   if (typo) return typo.toLocaleLowerCase() === lower ? null : typo;
-  if (isKnownSpelling(word, merged) || /^[A-Z][\p{L}'’-]+$/u.test(word) || /^[A-Z]{2,}[\w-]*$/u.test(word)) {
-    return null;
+  if (/^[A-Z][\p{L}'’-]+$/u.test(word) || /^[A-Z]{2,}[\w-]*$/u.test(word)) return null;
+  const known = context.known.get(lower);
+  if (known !== undefined) {
+    if (known) return null;
+  } else {
+    const isKnown = isKnownSpelling(lower, context);
+    context.known.set(lower, isKnown);
+    if (isKnown) return null;
   }
+  const key = context.preferences.dialect + ":" + lower;
   if (SPELLING_CACHE.has(key)) return SPELLING_CACHE.get(key) ?? null;
   if (lower.length < 3) return null;
   const maxDistance = lower.length >= 8 ? 2 : 1;
@@ -279,12 +302,8 @@ export function suggestSpelling(word: string, preferences: GrammarOptions = {}) 
       if (candidate === lower || (hasUnicode && !/[^\p{ASCII}]/u.test(candidate))) continue;
       const distance = boundedEditDistance(lower, candidate, maxDistance);
       if (distance > maxDistance) continue;
-      // A compact lexicon cannot know every real word, so the nearest candidate is
-      // often a different word rather than a misspelling. Require a genuine typo
-      // shape - a transposition, an omission, or a doubled/missing letter - so
-      // "flow" and "scores" survive while "recieve" is still corrected.
       if (!hasTypoShape(lower, candidate)) continue;
-      const candidateScore = { word: candidate, distance, keyboard: keyboardPenalty(lower, candidate), dialect: dialectPenalty(candidate, merged), rank: SPELLING_RANK.get(candidate) ?? Number.MAX_SAFE_INTEGER };
+      const candidateScore = { word: candidate, distance, keyboard: keyboardPenalty(lower, candidate), dialect: dialectPenalty(candidate, context.preferences), rank: SPELLING_RANK.get(candidate) ?? Number.MAX_SAFE_INTEGER };
       if (!best
         || candidateScore.distance < best.distance
         || (candidateScore.distance === best.distance && candidateScore.keyboard < best.keyboard)
@@ -296,6 +315,12 @@ export function suggestSpelling(word: string, preferences: GrammarOptions = {}) 
   SPELLING_CACHE.set(key, result);
   if (SPELLING_CACHE.size > 512) SPELLING_CACHE.delete(SPELLING_CACHE.keys().next().value as string);
   return result;
+}
+
+export function suggestSpelling(word: string, preferences: GrammarOptions = {}) {
+  const merged = mergePreferences(preferences);
+  const lower = word.toLocaleLowerCase().normalize("NFC");
+  return suggestSpellingWithContext(word, lower, createSpellingContext(merged));
 }
 
 /**
@@ -319,20 +344,22 @@ export function findSpelling(text: string, preferences: StylePreferences, docume
   // along with capitals (see REGISTER_CONTRACTIONS): suggesting one back is
   // register noise. Genuine misspellings are still corrected.
   const uncased = isUncasedDraft(text);
+  const merged = mergePreferences(preferences);
+  const context = createSpellingContext(merged);
   for (const [tokenIndex, token] of document.tokens.entries()) {
     // Skipped outright rather than just demoted from the typo table, because
     // suggestSpelling consults TYPO_FIXES itself and would re-suggest the
     // same apostrophe through the fuzzy path.
     if (uncased && REGISTER_CONTRACTIONS.has(token.lower)) continue;
     const typo = TYPO_FIXES[token.lower];
-    const contextualReplacement = contextualDialectReplacement(document.tokens, tokenIndex, preferences);
+    const contextualReplacement = contextualDialectReplacement(document.tokens, tokenIndex, merged);
     const dialect = !CONTEXTUAL_DIALECT_WORDS.has(token.lower)
       ? DIALECT_LOOKUP.get(token.lower)
       : undefined;
-    const dialectReplacement = contextualReplacement ?? (dialect && token.lower !== dialect[1][preferences.dialect].toLocaleLowerCase()
-      ? dialect[1][preferences.dialect]
+    const dialectReplacement = contextualReplacement ?? (dialect && token.lower !== dialect[1][merged.dialect].toLocaleLowerCase()
+      ? dialect[1][merged.dialect]
       : undefined);
-    const lexicalReplacement = !dialectReplacement && !typo ? suggestSpelling(token.value, preferences) : undefined;
+    const lexicalReplacement = !dialectReplacement && !typo ? suggestSpellingWithContext(token.value, token.lower.normalize("NFC"), context) : undefined;
     const replacement = dialectReplacement ?? typo ?? lexicalReplacement;
     if (!replacement || replacement.toLocaleLowerCase() === token.lower) continue;
     pushIssue(issues, makeIssue(

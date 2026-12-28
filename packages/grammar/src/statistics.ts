@@ -14,15 +14,35 @@ import {
   clamp,
 } from "./util.ts";
 
-function countSyllables(word: string) {
-  const normalized = word.toLocaleLowerCase().replace(/(?:e|es|ed)$/u, "");
-  return Math.max(1, (normalized.match(/[aeiouy]{1,2}/gu) ?? []).length);
+const PASSIVE_PARTICIPLE = String.raw`(?:\p{L}+ed|\p{L}*(?:aken|idden|iven|oken|olen|osen|rozen|ritten|roken|hosen|riven|oven|eaten|beaten|fallen|known|grown|shown|thrown|seen|gone|done|built|spent|sent|kept|left|lost|held|made|paid|said|sold|told|found|bound|ground|wound|lent|bent|felt|dealt|swept|crept))`;
+const PASSIVE_VOICE_PATTERN = new RegExp(String.raw`\b(?:was|were|is|are|be|been|being)\s+(?:being\s+)?${PASSIVE_PARTICIPLE}\b`, "giu");
+const STATIVE_ED_ADJECTIVES = new Set(
+  "red tired naked sacred beloved aged wicked learned crooked jagged ragged blessed cursed diseased supposed used pleased prepared concerned involved married unmarried talented gifted limited unlimited reserved content confident silent violent".split(" "));
+
+function isPassiveMatch(match: RegExpMatchArray) {
+  return !STATIVE_ED_ADJECTIVES.has(match[0].replace(/^\S+\s+/u, "").toLocaleLowerCase());
 }
 
-function frequency(values: string[], limit = 8): FrequencyItem[] {
-  const counts = new Map<string, number>();
-  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
-  return rankByCount(counts, limit);
+// Counts vowel groups the way /[aeiouy]{1,2}/gu did, without allocating a
+// normalised string and a match array for every token.
+function countSyllables(lower: string) {
+  let end = lower.length;
+  if (lower.endsWith("es")) end -= 2;
+  else if (lower.endsWith("ed")) end -= 2;
+  else if (lower.endsWith("e")) end -= 1;
+  let groups = 0;
+  let run = 0;
+  for (let index = 0; index < end; index += 1) {
+    const code = lower.charCodeAt(index);
+    if (code === 97 || code === 101 || code === 105 || code === 111 || code === 117 || code === 121) {
+      run += 1;
+    } else {
+      groups += (run + 1) >> 1;
+      run = 0;
+    }
+  }
+  groups += (run + 1) >> 1;
+  return Math.max(1, groups);
 }
 
 function rankByCount(counts: Map<string, number>, limit = 8): FrequencyItem[] {
@@ -77,34 +97,54 @@ export function getWritingStats(text: string, document = parseDocument(text)): W
   const sentenceLengths = document.sentenceLengths;
   const paragraphLengths = document.paragraphLengths;
   const words = tokens.length;
-  const syllables = tokens.reduce((total, token) => total + countSyllables(token.value), 0);
+  const syllables = tokens.reduce((total, token) => total + countSyllables(token.lower), 0);
   const readability = words && sentences.length
     ? clamp(206.835 - 1.015 * (words / sentences.length) - 84.6 * (syllables / words))
     : 0;
-  const sentenceWordValues = sentences.flatMap((sentence) => sentence.tokens.map((token) => token.lower));
-  const repeatedWords = frequency(sentenceWordValues.filter((word) => !COMMON_WORDS.has(word)));
   const repeatedPhrases = rankByCount(repeatedPhraseCounts(sentences));
-  const fillerWordFrequency = frequency(sentenceWordValues.filter((word) => FILLER_WORDS.has(word)));
-  const commonWords = frequency(sentenceWordValues.filter((word) => COMMON_WORDS.has(word))).slice(0, 8);
+  const repeatedCounts = new Map<string, number>();
+  const fillerCounts = new Map<string, number>();
+  const commonCounts = new Map<string, number>();
+  const vocabulary = new Set<string>();
+  let fillerWords = 0;
+  for (const sentence of sentences) {
+    for (const token of sentence.tokens) {
+      const word = token.lower;
+      vocabulary.add(word);
+      if (FILLER_WORDS.has(word)) {
+        fillerWords += 1;
+        fillerCounts.set(word, (fillerCounts.get(word) ?? 0) + 1);
+      }
+      if (COMMON_WORDS.has(word)) commonCounts.set(word, (commonCounts.get(word) ?? 0) + 1);
+      else repeatedCounts.set(word, (repeatedCounts.get(word) ?? 0) + 1);
+    }
+  }
+  const repeatedWords = rankByCount(repeatedCounts);
+  const fillerWordFrequency = rankByCount(fillerCounts);
+  const commonWords = rankByCount(commonCounts).slice(0, 8);
   const longest = sentences.reduce((current, sentence) => sentence.tokens.length > current.tokens.length ? sentence : current, { text: "", start: 0, end: 0, tokens: [] } as SentenceSpan);
   // This statistic feeds the clarity score, so it must agree with the
   // passive-voice rule in style.ts. A bare -en suffix matched "are open" and
   // "is green", and a bare -ed suffix matched "was tired", inflating the
   // passive rate to 100% on clean prose and costing 12 clarity points.
-  const passiveParticiple = String.raw`(?:\p{L}+ed|\p{L}*(?:aken|idden|iven|oken|olen|osen|rozen|ritten|roken|hosen|riven|oven|eaten|beaten|fallen|known|grown|shown|thrown|seen|gone|done|built|spent|sent|kept|left|lost|held|made|paid|said|sold|told|found|bound|ground|wound|lent|bent|felt|dealt|swept|crept))`;
-  const passiveVoicePattern = new RegExp(String.raw`\b(?:was|were|is|are|be|been|being)\s+(?:being\s+)?${passiveParticiple}\b`, "giu");
-  const stativeEdAdjectives = new Set(
-    "red tired naked sacred beloved aged wicked learned crooked jagged ragged blessed cursed diseased supposed used pleased prepared concerned involved married unmarried talented gifted limited unlimited reserved content confident silent violent".split(" "));
   // Both the reported count and the percentage that feeds the clarity score
   // must use the same stative filter. Testing the raw pattern per sentence
   // counted "He was tired." as 100% passive even though the count above was 0,
   // costing clean prose 12 clarity points. A sentence is passive only when it
   // has at least one match that survives the filter.
-  const isPassive = (match: RegExpMatchArray) =>
-    !stativeEdAdjectives.has(match[0].replace(/^\S+\s+/u, "").toLocaleLowerCase());
-  const passiveVoice = [...text.matchAll(passiveVoicePattern)].filter(isPassive).length;
-  const passiveVoiceSentences = sentences.filter((sentence) =>
-    [...sentence.text.matchAll(passiveVoicePattern)].some(isPassive)).length;
+  let passiveVoice = 0;
+  for (const match of text.matchAll(PASSIVE_VOICE_PATTERN)) {
+    if (isPassiveMatch(match)) passiveVoice += 1;
+  }
+  let passiveVoiceSentences = 0;
+  for (const sentence of sentences) {
+    for (const match of sentence.text.matchAll(PASSIVE_VOICE_PATTERN)) {
+      if (isPassiveMatch(match)) {
+        passiveVoiceSentences += 1;
+        break;
+      }
+    }
+  }
   return {
     words,
     characters: text.length,
@@ -113,14 +153,14 @@ export function getWritingStats(text: string, document = parseDocument(text)): W
     readingTime: words ? Math.max(1, Math.ceil(words / 200)) : 0,
     readability,
     longSentences: sentenceLengths.filter((length) => length > 32).length,
-    fillerWords: sentenceWordValues.filter((word) => FILLER_WORDS.has(word)).length,
+    fillerWords,
     passiveVoice,
     passiveVoicePercentage: sentences.length ? Math.round((passiveVoiceSentences / sentences.length) * 100) : 0,
     averageSentenceLength: sentenceLengths.length ? Math.round((words / sentenceLengths.length) * 10) / 10 : 0,
     longestSentence: longest.text,
     sentenceLengths,
     paragraphLengths,
-    vocabularyDiversity: words ? Math.round((new Set(sentenceWordValues).size / words) * 100) / 100 : 0,
+    vocabularyDiversity: words ? Math.round((vocabulary.size / words) * 100) / 100 : 0,
     repeatedWords,
     repeatedPhrases,
     fillerWordFrequency,

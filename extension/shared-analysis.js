@@ -5479,6 +5479,17 @@ const MAX_TRACKED_BIGRAMS = 20_000;
  * phrases better advice.
  */
 function repeatedPhraseCounts(sentences) {
+    const ids = new Map();
+    const words = [];
+    const idOf = (word) => {
+        const existing = ids.get(word);
+        if (existing !== undefined)
+            return existing;
+        const id = words.length;
+        ids.set(word, id);
+        words.push(word);
+        return id;
+    };
     const counts = new Map();
     for (const sentence of sentences) {
         const tokens = sentence.tokens;
@@ -5487,13 +5498,23 @@ function repeatedPhraseCounts(sentences) {
             const second = tokens[index + 1].lower;
             if (COMMON_WORDS.has(first) && COMMON_WORDS.has(second))
                 continue;
-            const key = `${first} ${second}`;
+            const key = idOf(first) * 16_777_216 + idOf(second);
             if (!counts.has(key) && counts.size >= MAX_TRACKED_BIGRAMS)
                 continue;
             counts.set(key, (counts.get(key) ?? 0) + 1);
         }
     }
-    return counts;
+    const repeated = [];
+    for (const [key, count] of counts) {
+        if (count <= 1)
+            continue;
+        const first = Math.floor(key / 16_777_216);
+        repeated.push([words[first] + " " + words[key % 16_777_216], count]);
+    }
+    return repeated
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 8)
+        .map(([value, count]) => ({ value, count }));
 }
 function getWritingStats(text, document = parseDocument(text)) {
     const tokens = document.tokens;
@@ -5506,7 +5527,7 @@ function getWritingStats(text, document = parseDocument(text)) {
     const readability = words && sentences.length
         ? clamp(206.835 - 1.015 * (words / sentences.length) - 84.6 * (syllables / words))
         : 0;
-    const repeatedPhrases = rankByCount(repeatedPhraseCounts(sentences));
+    const repeatedPhrases = repeatedPhraseCounts(sentences);
     const repeatedCounts = new Map();
     const fillerCounts = new Map();
     const commonCounts = new Map();

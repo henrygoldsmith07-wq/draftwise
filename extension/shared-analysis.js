@@ -1795,138 +1795,10 @@ const IRREGULAR_PAST_VERBS = new Set([
 const NO_MATCHES = [];
 function findConfusedWords(text, preferences) {
     const issues = [];
-    const patterns = [
-        [/\b(your)\s+(welcome|going|right|sure)\b/giu, "you're", "grammar-confused-your", "Your is possessive; you’re means you are."],
-        // Temporal and additive adverbs almost never sit between a possessive and
-        // its noun ("your still able" is always "you're still able"), while
-        // intensifiers routinely do ("your very first attempt", "your quite nice
-        // garden"), so only the former are checked. "own" is excluded because
-        // "your very own" is never in the list and "your own" is possessive.
-        [/\b(your)\s+(still|always|never|already|also)\s+(?!own\b)[\p{L}]+/giu, "you're", "grammar-confused-your", "Your is possessive; you’re means you are."],
-        // A possessive can never precede "the": determiners do not stack, so
-        // "your the best" and "its the last thing" are always the contraction.
-        [/\b(your)\s+the\b/giu, "you're", "grammar-confused-your", "Your is possessive; you’re means you are."],
-        [/\b(its)\s+(a|an|the|not|been|going)\b/giu, "it's", "grammar-confused-its", "It’s means it is; its shows possession."],
-        [/\b(its)\s+(?:almost|nearly|just|really|quite|very|so|pretty|already|finally|always|never|probably|definitely|simply|literally)\s+[\p{L}]+(?=\s+(?:to\b|and\b|but\b|or\b|because\b|though\b|although\b|so\b|then\b))/giu, "it's", "grammar-confused-its", "It’s means it is; its shows possession."],
-        [/\b(its)\s+(ready|done|over|finished|fine|great|obvious|clear|unclear|impossible)(?=\s+(?:to\b|and\b|but\b|or\b|because\b)|[.,!?;:]|$)/giu, "it's", "grammar-confused-its", "It’s means it is; its shows possession."],
-        // Your/its followed by a bare confusion adjective at the end of the
-        // sentence ("Hope your well", "I think its late"). The clause-final
-        // position is the whole test: a possessive needs its noun ("your well
-        // water", "your late arrival"), so with no noun coming the contraction
-        // dominates. Adjectives already covered above (welcome/going/right/sure
-        // for your; ready/done/over/… for its) are excluded to avoid flagging
-        // the same span twice. Guards: "for your own good" (benefit, not
-        // confusion) via for/of, and locative water-wells ("down your well")
-        // via the preposition before your.
-        [/(?<!\b(?:for|of|down|near|behind|at|to|into|from|by|around|over|under|inside|outside|upon|within|without|toward|towards|off|onto|past)\s)\b(your)\s+(well|wrong|ready|late|early|sick|tired|busy|correct|alright|okay|ok|free|great)(?=\s*[.!?…]|$)/giu, "you're", "grammar-confused-your", "Your is possessive; you’re means you are."],
-        [/(?<!\b(?:for|of|down|near|behind|at|to|into|from|by|around|over|under|inside|outside|upon|within|without|toward|towards|off|onto|past)\s)\b(its)\s+(well|wrong|late|early|sick|tired|busy|correct|alright|okay|ok|free)(?=\s*[.!?…]|$)/giu, "it's", "grammar-confused-its", "It’s means it is; its shows possession."],
-        [/\b(their)\s+(is|are|was|were|has|have|a|an|not)\b/giu, "there", "grammar-confused-their", "There points to a place or introduces a statement."],
-        [/\b(there)\s+(own|idea|ideas|team|house|car|name|responsibility)\b/giu, "their", "grammar-confused-there", "Their shows possession; there points to a place or introduces a statement."],
-        [/\b(better|worse|more|less|rather|different)\s+(then)\b/giu, "than", "grammar-confused-than", "Than compares; then describes time or sequence.", 2],
-        // A modal verb is never followed by the preposition "of" ("should of
-        // called" is "should have called" misheard). The lookbehind keeps the
-        // noun reading: in "a must of modern life", must is the thing itself.
-        [/(?<!\b(?:a|the|this|that)\s)\b(could|should|would|might|must)\s+(of)\b/giu, "have", "grammar-confused-of", "After a modal verb the word is “have” (“should have called”), not “of”.", 2],
-        [/\b(an?|the|this|that)\s+(affect)\b/giu, "effect", "grammar-confused-affect", "Effect is usually the noun for a result; affect is usually the verb.", 2],
-        [/\b(to|will|can|may|might|could|does|did)\s+(effect)\b/giu, "affect", "grammar-confused-effect", "Affect is usually the verb meaning to influence; effect is usually the noun.", 2],
-        [/\b(to)\s+(much|many|late|long|loud|quiet|far|quickly)\b/giu, "too", "grammar-confused-too", "Too means excessively or also; to usually introduces a destination or verb.", 1],
-        [/\b(too)\s+(the|a|an|my|your|our|their)\b/giu, "to", "grammar-confused-to", "To usually introduces a destination or verb; too means excessively or also.", 1],
-        [/\b(to)\s+(advice)\b/giu, "advise", "grammar-confused-advice", "Advise is the verb; advice is the noun.", 1],
-        [/\b(some|good|useful|professional|sound|bad|wise|best|practical|helpful|excellent|terrible|free|much|any|no|medical|legal|financial|expert|a|an|the|this|that)\s+(advise)\b/giu, "advice", "grammar-confused-advise", "Advice is the noun; advise is the verb.", 2],
-        [/\b(to|will|can|may|might|could)\s+(loose)\b/giu, "lose", "grammar-confused-loose", "Lose means misplace or fail to win; loose means not tight.", 2],
-        // "ought of" is the same mishearing as "should of": the infinitive
-        // marker is "to".
-        [/\b(ought)\s+(of)\b/giu, "to", "grammar-confused-of", "After “ought” the word is “to” (“ought to go”), not “of”.", 2],
-        // "different than" with a determiner phrase takes "from" ("different
-        // from the others"). Bare pronoun and clause followers ("different than
-        // I expected") are left alone: the minimal swap would not be minimal.
-        [/\bdifferent\s+(than)(?=\s+(?:the|a|an|that|those|these|my|your|his|her|its|our|their)\b)/giu, "from", "grammar-confused-different", "In formal writing use “different from” (“different from the others”), not “different than”.", 1],
-        // "Who's car" is always "whose car": who is + noun never reads as
-        // who is. The list is possessible nouns only, never verb-forms.
-        [/\b(who's)\s+(car|cars|house|houses|home|name|names|idea|ideas|team|teams|fault|brother|sister|mother|father|wife|husband|son|daughter|friend|friends|turn|job|work|book|books|decision|decisions|choice|choices|office|desk|room|rooms|cat|dog|phone|phones|computer|computers|keys|wallet|bag|coat|shoes|responsibility|attitude|problem|problems)\b/giu, "whose", "grammar-confused-whose", "Whose shows possession; who’s means who is.", 1],
-        // "Bare with me" is always "bear with me" (endure). The lookahead
-        // pins the endure-readings; bare everywhere else (bare feet) is correct.
-        [/\b(bare)\b(?=\s+(?:with\s+(?:me|us)|in\s+mind|witness|the\s+(?:cost|burden|weight|pain|load|brunt)))/giu, "bear", "grammar-confused-bare", "“Bear with me” and “bear in mind” use bear (endure); bare means uncovered.", 1],
-        // Scholars pore over documents; cooks pour liquids. The object list
-        // keeps the study-reading unambiguous.
-        [/\b(pour)(?=\s+over\s+(?:the\s+)?(?:documents|books|records|files|data|details|manuscript|papers|evidence|accounts|reports|notes|ledgers)\b)/giu, "pore", "grammar-confused-pore", "Pore over writing means study it closely; pour is for liquids.", 1],
-        [/\b(tow)\s+the\s+line\b/giu, "toe", "grammar-confused-toe", "“Toe the line” means conform; tow means pull.", 1],
-        [/\b(free)\s+(reign)\b/giu, "rein", "grammar-confused-rein", "A free rein is permission to act; a reign is a monarch’s rule.", 2],
-        // "reign in spending" is always "rein in": reign (rule) takes places
-        // and periods (the reign in Spain), never budget nouns.
-        [/\b(reign)\s+(in)\s+(spending|costs|cost|budgets?|deficits?|debt|inflation|prices|excesses|impulses|emotions|appetites)\b/giu, "rein", "grammar-confused-rein", "To rein in spending is to restrain it, like a horse’s reins.", 1],
-        [/\b(peak|peek)\s+(my|your|his|her|its|our|their|the)\s+(interest|curiosity)\b/giu, "piqued", "grammar-confused-pique", "“Piqued my interest” (aroused) is the idiom; a peak is a summit.", 1],
-        // "phase me in/out" schedules someone, so the in/out follower keeps
-        // the legitimate phrasal verb. Without it, "didn't phase her" is faze.
-        [/\b(phase)(?=\s+(?:me|him|her|them|us|you)\b(?!\s+(?:in|out)\b))/giu, "faze", "grammar-confused-faze", "“Didn’t faze her” (disturb) is the verb; phase is a stage.", 1],
-        [/\b(phased)(?=\s+(?:me|him|her|them|us|you)\b(?!\s+(?:in|out)\b))/giu, "fazed", "grammar-confused-faze", "“Didn’t faze her” (disturb) is the verb; phase is a stage.", 1],
-        [/\b(hone\s+in\s+on)\b/giu, "home in on", "grammar-confused-home", "“Home in on” (move towards) is the idiom; hone means sharpen.", 1],
-        [/\b(deep[-\s]seeded)\b/giu, "deep-seated", "grammar-confused-seated", "“Deep-seated” (firmly established) is the idiom, not “deep-seeded”.", 1],
-        [/\b(baited)(?=\s+breath\b)/giu, "bated", "grammar-confused-bated", "“Bated breath” (held breath) is the idiom; bait is for traps.", 1],
-        [/\b(one\s+in\s+the\s+same)\b/giu, "one and the same", "grammar-confused-same", "The idiom is “one and the same”.", 1],
-        [/\bfor\s+all\s+(intensive)\s+purposes\b/giu, "intents and", "grammar-confused-intents", "The idiom is “for all intents and purposes”.", 1],
-        [/\b(extract)(?=\s+revenge\b)/giu, "exact", "grammar-confused-exact", "You exact revenge (demand it); extract means pull out.", 1],
-        [/\b(wreck)(?=\s+havoc\b)/giu, "wreak", "grammar-confused-wreak", "You wreak havoc (cause it); wreck means destroy.", 1],
-        [/\bof\s+(coarse)\b/giu, "course", "grammar-confused-coarse", "“Of course” is the phrase; coarse means rough.", 1],
-        [/\bgolf\s+(coarse)\b/giu, "course", "grammar-confused-coarse", "A golf course is the ground played on; coarse means rough.", 1],
-        [/\b(piece)(?=\s+of\s+mind\b)/giu, "peace", "grammar-confused-peace", "“Peace of mind” is calm; a piece is a part.", 1],
-        [/\b(piece)(?=\s+and\s+quiet\b)/giu, "peace", "grammar-confused-peace", "“Peace and quiet” is calm; a piece is a part.", 1],
-        [/\b(right)(?=\s+of\s+passage\b)/giu, "rite", "grammar-confused-rite", "A “rite of passage” is a ritual; right means correct.", 1],
-        // "play a roll" is never the bread: the play/starring frame pins the
-        // part-reading, while dinner and bakery rolls never match it.
-        [/\b(play|played|playing|plays)\s+((?:a|an|the|his|her|their|our|my|your|key|major|leading|starring|crucial|central|big|small|important|vital|pivotal|supporting|cameo)\s+){1,2}(roll)\b/giu, "role", "grammar-confused-roll", "A role is a part played; a roll is bread or a turn.", 3],
-        // "teaming up with" collaborates, so only a with-phrase naming a
-        // multitude (tourists, problems) reads as teeming (full of).
-        [/\b(teaming)(?=\s+with\s+(?:tourists?|visitors?|crowds?|fans?|people|problems?|errors?|mistakes?|issues?|cars?|bacteria|germs?|talent|options?|shoppers?|protesters?|wildlife|fish|birds?)\b)/giu, "teeming", "grammar-confused-teem", "“Teeming with” means full of; teaming up means collaborating.", 1],
-        [/\b(weather)(?=\s+(?:you|he|she|it|we|they|I|or\s+not)\b)/giu, "whether", "grammar-confused-weather", "“Whether you like it” gives alternatives; weather is atmospheric.", 1],
-        [/\b(sweet|chocolate)\s+(desert)\b/giu, "dessert", "grammar-confused-dessert", "Dessert is the sweet course; a desert is arid land.", 2],
-        [/\b(new|different|fresh|another)\s+(angel)(?=\s+on\b)/giu, "angle", "grammar-confused-angle", "A new angle on a problem is a perspective; an angel is celestial.", 2],
-        // "his medal collection" owns medals, so collection-words after medal
-        // keep the award-reading and never match.
-        [/\b(?:his|her|their|true)\s+(medal)\b(?!\s+(?:collection|collections|cabinet|cases?|ceremon(?:y|ies)|winners?|tables?|hopes?|tally|count|designs?)\b)/giu, "mettle", "grammar-confused-mettle", "Mettle is courage under test; a medal is an award.", 1],
-        [/\b(?:won|win|wins|earn|earns|earned|deserve|deserves|deserved|awarded)\s+(?:a|another|the|his|her|their)?\s*(mettle)\b/giu, "medal", "grammar-confused-medal", "A medal is the award; mettle is courage.", 1],
-        [/\b(meddle)\s+detector\b/giu, "metal", "grammar-confused-metal", "A metal detector finds metal; to meddle is to interfere.", 1],
-        [/\bcourt\s+(marshal)\b/giu, "martial", "grammar-confused-martial", "A court martial is a military trial; a marshal enforces law.", 1],
-        [/\b(too|very|so|quite|how)\s+(lose)\b/giu, "loose", "grammar-confused-loose", "Loose means not tight; lose means misplace or fail to win.", 2],
-        // "cut loose" and "let loose" end the phrase or continue with
-        // somewhere, never with these objects — so only these followers flip.
-        [/\b(loose)(?=\s+(?:weight|games?|match(?:es)?|keys|phone|job|temper|count|track|faith|hope|money|pounds|out)\b)/giu, "lose", "grammar-confused-loose", "Lose means misplace or fail to win; loose means not tight.", 1],
-        [/\b(a|one|deep|big|last|final|slow|shallow)\s+(breathe)\b/giu, "breath", "grammar-confused-breath", "Breath is the noun; breathe is the verb.", 2],
-        [/\bto\s+(breath)\b(?!\s+(?:mints?|fresheners?|tests?|alysers?|alyzers?))/giu, "breathe", "grammar-confused-breath", "Breathe is the verb; breath is the noun.", 1],
-        [/\b(a|an|the|this|that|clever|ingenious|new|electronic|useful|simple|literary)\s+(devise)\b/giu, "device", "grammar-confused-device", "A device is a gadget; devise is the verb (plan).", 2],
-        [/\b(these|those)\s+(devise)\b/giu, "devices", "grammar-confused-device", "Devices are gadgets; devise is the verb (plan).", 2],
-        // "a full complement of staff" is the complete crew; the praise
-        // reading needs a pay/give verb, which takes the reverse fix.
-        [/\b(full|complete)\s+(compliment)\s+of\b/giu, "complement", "grammar-confused-complement", "A full complement is the complete set; a compliment is praise.", 2],
-        [/\b(paid|pay|pays|paying|gave|give|gives|giving|offered|deserve|deserves|deserved)\b\s+(?:(?:him|her|them|me|us|you)\s+)?(?:a\s+)?(complement)\b/giu, "compliment", "grammar-confused-compliment", "A compliment is praise; a complement completes something.", 1],
-        [/\blet\s+me\s+(complement)\b/giu, "compliment", "grammar-confused-compliment", "A compliment is praise; a complement completes something.", 1],
-        [/\b(discreet)\s+(components?|parts?|variables?|units?|steps?|stages?|trials?|categor(?:y|ies)|entities|values|signals?|packets?|intervals?|models|systems)\b/giu, "discrete", "grammar-confused-discrete", "Discrete means separate; discreet means tactful.", 1],
-        [/\b(discrete)\s+(inquir(?:y|ies)|charm|meetings?|words?|envelopes?|packaging|locations?|affairs?|glances?|nods?)\b/giu, "discreet", "grammar-confused-discreet", "Discreet means tactful; discrete means separate.", 1],
-        [/\b(seek|seeks|sought|seeking)\s+(council)\b/giu, "counsel", "grammar-confused-counsel", "Counsel is advice; a council is an assembly.", 2],
-        [/\b(city|town|parish|county|district|borough|student|works)\s+(counsel)\b/giu, "council", "grammar-confused-council", "A council is an assembly; counsel is advice.", 2],
-        [/\b(moral|ethical|guiding|basic|core|general|key|first|fundamental|underlying|religious)\s+(principal)\b/giu, "principle", "grammar-confused-principle", "A principle is a rule; a principal heads a school.", 2],
-        [/\b(school|college)\s+(principle)\b/giu, "principal", "grammar-confused-principal", "The principal heads a school; a principle is a rule.", 2],
-        [/\b(stationery)\s+(bikes?|bicycles?|vehicles?|trains?|buses?|traffic|engines?|cars?)\b/giu, "stationary", "grammar-confused-stationary", "Stationary means not moving; stationery is writing paper.", 1],
-        [/\b(stationary)\s+(cupboards?|supplies|orders?)\b/giu, "stationery", "grammar-confused-stationery", "Stationery is writing paper; stationary means not moving.", 1],
-        [/\b(construction|building|web|website|internet|camp|campsite|caravan|heritage)\s+(sight)\b/giu, "site", "grammar-confused-site", "A site is a location; a sight is something seen.", 2],
-        [/\b(straight\s+jacket)\b/giu, "straitjacket", "grammar-confused-strait", "A straitjacket restrains; straight means not bent.", 1],
-        [/\b(apart\s+of)\b/giu, "a part of", "grammar-apart-of", "“Apart from” means except; “a part of” means belonging to.", 1],
-        // The adjective reading ("everyday life") never has a verb or
-        // this/that/it before it, so only those shapes flip to two words.
-        [/\b(go|goes|went|do|does|did|run|runs|ran|walk|walks|walked|eat|eats|ate|meet|meets|met|rain|rains|happen|happens|occur|occurs|arrive|arrives|work|works|play|plays|live|lives|lived|shop|shops|study|studies|drive|drives|train|trains|swim|swims)((?:\s+[\p{L}']+){0,2}?)\s+(everyday)(?!-)(?=\s*(?:$|[.,!?;:])|\s+(?:to|and|but|or|nor|for|before|after|while|when|because|if|with|on|in|at|from)\b(?!-))/giu, "every day", "grammar-everyday", "“Every day” (each day) is two words; everyday is an adjective (“everyday life”).", 3],
-        [/\b(this|that|it)\s+(everyday)(?!-)(?=\s*(?:$|[.,!?;:])|\s+(?:to|and|but|or|nor|for|before|after|while|when|because|if|with|on|in|at|from)\b(?!-))/giu, "every day", "grammar-everyday", "“Every day” (each day) is two words; everyday is an adjective (“everyday life”).", 2],
-        [/\b(irregardless)\b/giu, "regardless", "grammar-confused-regardless", "“Regardless” is the standard form.", 1],
-        // The literal ability-reading ("if you could care less, try harder")
-        // keeps the phrase; everywhere else it is the “couldn’t” idiom. Capture
-        // that prefix instead of using variable-length lookbehind, which can
-        // rescan a long whitespace run quadratically in V8.
-        [/(?:\b(if|whether)\s+you\s+)?\b(could)\s+care\s+less\b/giu, "couldn't", "grammar-idiom-care-less", "The idiom is “couldn’t care less” (caring is impossible), not “could care less”.", 2],
-    ];
     // A draft that never contains a pattern's anchor word cannot match it; skipping the
     // 75 full-text scans whose anchor is missing keeps the pass cheap on most drafts.
     const lowerText = text.toLocaleLowerCase();
     const hasTrigger = (trigger) => !trigger || trigger.split("|").some((word) => lowerText.includes(word));
-    const triggers = ["your", "your", "your", "its", "its", "its", "your", "its", "their", "there", "then", "of", "affect", "effect", "to", "too", "advice", "advise", "loose", "ought", "different", "who's", "bare", "pour", "tow", "reign", "reign", "interest|curiosity", "phase", "phased", "hone", "seeded", "baited", "same", "intensive", "extract", "havoc", "coarse", "coarse", "piece", "piece", "right", "roll", "teaming", "weather", "desert", "angel", "medal", "mettle", "meddle", "marshal", "lose", "loose", "breathe", "breath", "devise", "devise", "compliment", "complement", "complement", "discreet", "discrete", "council", "counsel", "principal", "principle", "stationery", "stationary", "sight", "jacket", "apart", "everyday", "everyday", "irregardless", "care less"];
     // In a draft written entirely without letter case the writer has abandoned
     // apostrophes along with capitals, so suggesting one back ("its" ->
     // "it's", "your" -> "you're") is register noise: the same draft writes
@@ -2183,6 +2055,456 @@ function inHypotheticalClause(text, position) {
     const clauseStart = Math.max(...boundaries) + 1;
     return /\b(?:if|wish|as though|as if|suppose|supposing)\b/iu.test(text.slice(clauseStart, position));
 }
+// Pattern tables and lexicons used by the grammar passes. They live at
+// module scope so a pass does not rebuild dozens of Sets and RegExps per call.
+const patterns = [
+    [/\b(your)\s+(welcome|going|right|sure)\b/giu, "you're", "grammar-confused-your", "Your is possessive; you’re means you are."],
+    // Temporal and additive adverbs almost never sit between a possessive and
+    // its noun ("your still able" is always "you're still able"), while
+    // intensifiers routinely do ("your very first attempt", "your quite nice
+    // garden"), so only the former are checked. "own" is excluded because
+    // "your very own" is never in the list and "your own" is possessive.
+    [/\b(your)\s+(still|always|never|already|also)\s+(?!own\b)[\p{L}]+/giu, "you're", "grammar-confused-your", "Your is possessive; you’re means you are."],
+    // A possessive can never precede "the": determiners do not stack, so
+    // "your the best" and "its the last thing" are always the contraction.
+    [/\b(your)\s+the\b/giu, "you're", "grammar-confused-your", "Your is possessive; you’re means you are."],
+    [/\b(its)\s+(a|an|the|not|been|going)\b/giu, "it's", "grammar-confused-its", "It’s means it is; its shows possession."],
+    [/\b(its)\s+(?:almost|nearly|just|really|quite|very|so|pretty|already|finally|always|never|probably|definitely|simply|literally)\s+[\p{L}]+(?=\s+(?:to\b|and\b|but\b|or\b|because\b|though\b|although\b|so\b|then\b))/giu, "it's", "grammar-confused-its", "It’s means it is; its shows possession."],
+    [/\b(its)\s+(ready|done|over|finished|fine|great|obvious|clear|unclear|impossible)(?=\s+(?:to\b|and\b|but\b|or\b|because\b)|[.,!?;:]|$)/giu, "it's", "grammar-confused-its", "It’s means it is; its shows possession."],
+    // Your/its followed by a bare confusion adjective at the end of the
+    // sentence ("Hope your well", "I think its late"). The clause-final
+    // position is the whole test: a possessive needs its noun ("your well
+    // water", "your late arrival"), so with no noun coming the contraction
+    // dominates. Adjectives already covered above (welcome/going/right/sure
+    // for your; ready/done/over/… for its) are excluded to avoid flagging
+    // the same span twice. Guards: "for your own good" (benefit, not
+    // confusion) via for/of, and locative water-wells ("down your well")
+    // via the preposition before your.
+    [/(?<!\b(?:for|of|down|near|behind|at|to|into|from|by|around|over|under|inside|outside|upon|within|without|toward|towards|off|onto|past)\s)\b(your)\s+(well|wrong|ready|late|early|sick|tired|busy|correct|alright|okay|ok|free|great)(?=\s*[.!?…]|$)/giu, "you're", "grammar-confused-your", "Your is possessive; you’re means you are."],
+    [/(?<!\b(?:for|of|down|near|behind|at|to|into|from|by|around|over|under|inside|outside|upon|within|without|toward|towards|off|onto|past)\s)\b(its)\s+(well|wrong|late|early|sick|tired|busy|correct|alright|okay|ok|free)(?=\s*[.!?…]|$)/giu, "it's", "grammar-confused-its", "It’s means it is; its shows possession."],
+    [/\b(their)\s+(is|are|was|were|has|have|a|an|not)\b/giu, "there", "grammar-confused-their", "There points to a place or introduces a statement."],
+    [/\b(there)\s+(own|idea|ideas|team|house|car|name|responsibility)\b/giu, "their", "grammar-confused-there", "Their shows possession; there points to a place or introduces a statement."],
+    [/\b(better|worse|more|less|rather|different)\s+(then)\b/giu, "than", "grammar-confused-than", "Than compares; then describes time or sequence.", 2],
+    // A modal verb is never followed by the preposition "of" ("should of
+    // called" is "should have called" misheard). The lookbehind keeps the
+    // noun reading: in "a must of modern life", must is the thing itself.
+    [/(?<!\b(?:a|the|this|that)\s)\b(could|should|would|might|must)\s+(of)\b/giu, "have", "grammar-confused-of", "After a modal verb the word is “have” (“should have called”), not “of”.", 2],
+    [/\b(an?|the|this|that)\s+(affect)\b/giu, "effect", "grammar-confused-affect", "Effect is usually the noun for a result; affect is usually the verb.", 2],
+    [/\b(to|will|can|may|might|could|does|did)\s+(effect)\b/giu, "affect", "grammar-confused-effect", "Affect is usually the verb meaning to influence; effect is usually the noun.", 2],
+    [/\b(to)\s+(much|many|late|long|loud|quiet|far|quickly)\b/giu, "too", "grammar-confused-too", "Too means excessively or also; to usually introduces a destination or verb.", 1],
+    [/\b(too)\s+(the|a|an|my|your|our|their)\b/giu, "to", "grammar-confused-to", "To usually introduces a destination or verb; too means excessively or also.", 1],
+    [/\b(to)\s+(advice)\b/giu, "advise", "grammar-confused-advice", "Advise is the verb; advice is the noun.", 1],
+    [/\b(some|good|useful|professional|sound|bad|wise|best|practical|helpful|excellent|terrible|free|much|any|no|medical|legal|financial|expert|a|an|the|this|that)\s+(advise)\b/giu, "advice", "grammar-confused-advise", "Advice is the noun; advise is the verb.", 2],
+    [/\b(to|will|can|may|might|could)\s+(loose)\b/giu, "lose", "grammar-confused-loose", "Lose means misplace or fail to win; loose means not tight.", 2],
+    // "ought of" is the same mishearing as "should of": the infinitive
+    // marker is "to".
+    [/\b(ought)\s+(of)\b/giu, "to", "grammar-confused-of", "After “ought” the word is “to” (“ought to go”), not “of”.", 2],
+    // "different than" with a determiner phrase takes "from" ("different
+    // from the others"). Bare pronoun and clause followers ("different than
+    // I expected") are left alone: the minimal swap would not be minimal.
+    [/\bdifferent\s+(than)(?=\s+(?:the|a|an|that|those|these|my|your|his|her|its|our|their)\b)/giu, "from", "grammar-confused-different", "In formal writing use “different from” (“different from the others”), not “different than”.", 1],
+    // "Who's car" is always "whose car": who is + noun never reads as
+    // who is. The list is possessible nouns only, never verb-forms.
+    [/\b(who's)\s+(car|cars|house|houses|home|name|names|idea|ideas|team|teams|fault|brother|sister|mother|father|wife|husband|son|daughter|friend|friends|turn|job|work|book|books|decision|decisions|choice|choices|office|desk|room|rooms|cat|dog|phone|phones|computer|computers|keys|wallet|bag|coat|shoes|responsibility|attitude|problem|problems)\b/giu, "whose", "grammar-confused-whose", "Whose shows possession; who’s means who is.", 1],
+    // "Bare with me" is always "bear with me" (endure). The lookahead
+    // pins the endure-readings; bare everywhere else (bare feet) is correct.
+    [/\b(bare)\b(?=\s+(?:with\s+(?:me|us)|in\s+mind|witness|the\s+(?:cost|burden|weight|pain|load|brunt)))/giu, "bear", "grammar-confused-bare", "“Bear with me” and “bear in mind” use bear (endure); bare means uncovered.", 1],
+    // Scholars pore over documents; cooks pour liquids. The object list
+    // keeps the study-reading unambiguous.
+    [/\b(pour)(?=\s+over\s+(?:the\s+)?(?:documents|books|records|files|data|details|manuscript|papers|evidence|accounts|reports|notes|ledgers)\b)/giu, "pore", "grammar-confused-pore", "Pore over writing means study it closely; pour is for liquids.", 1],
+    [/\b(tow)\s+the\s+line\b/giu, "toe", "grammar-confused-toe", "“Toe the line” means conform; tow means pull.", 1],
+    [/\b(free)\s+(reign)\b/giu, "rein", "grammar-confused-rein", "A free rein is permission to act; a reign is a monarch’s rule.", 2],
+    // "reign in spending" is always "rein in": reign (rule) takes places
+    // and periods (the reign in Spain), never budget nouns.
+    [/\b(reign)\s+(in)\s+(spending|costs|cost|budgets?|deficits?|debt|inflation|prices|excesses|impulses|emotions|appetites)\b/giu, "rein", "grammar-confused-rein", "To rein in spending is to restrain it, like a horse’s reins.", 1],
+    [/\b(peak|peek)\s+(my|your|his|her|its|our|their|the)\s+(interest|curiosity)\b/giu, "piqued", "grammar-confused-pique", "“Piqued my interest” (aroused) is the idiom; a peak is a summit.", 1],
+    // "phase me in/out" schedules someone, so the in/out follower keeps
+    // the legitimate phrasal verb. Without it, "didn't phase her" is faze.
+    [/\b(phase)(?=\s+(?:me|him|her|them|us|you)\b(?!\s+(?:in|out)\b))/giu, "faze", "grammar-confused-faze", "“Didn’t faze her” (disturb) is the verb; phase is a stage.", 1],
+    [/\b(phased)(?=\s+(?:me|him|her|them|us|you)\b(?!\s+(?:in|out)\b))/giu, "fazed", "grammar-confused-faze", "“Didn’t faze her” (disturb) is the verb; phase is a stage.", 1],
+    [/\b(hone\s+in\s+on)\b/giu, "home in on", "grammar-confused-home", "“Home in on” (move towards) is the idiom; hone means sharpen.", 1],
+    [/\b(deep[-\s]seeded)\b/giu, "deep-seated", "grammar-confused-seated", "“Deep-seated” (firmly established) is the idiom, not “deep-seeded”.", 1],
+    [/\b(baited)(?=\s+breath\b)/giu, "bated", "grammar-confused-bated", "“Bated breath” (held breath) is the idiom; bait is for traps.", 1],
+    [/\b(one\s+in\s+the\s+same)\b/giu, "one and the same", "grammar-confused-same", "The idiom is “one and the same”.", 1],
+    [/\bfor\s+all\s+(intensive)\s+purposes\b/giu, "intents and", "grammar-confused-intents", "The idiom is “for all intents and purposes”.", 1],
+    [/\b(extract)(?=\s+revenge\b)/giu, "exact", "grammar-confused-exact", "You exact revenge (demand it); extract means pull out.", 1],
+    [/\b(wreck)(?=\s+havoc\b)/giu, "wreak", "grammar-confused-wreak", "You wreak havoc (cause it); wreck means destroy.", 1],
+    [/\bof\s+(coarse)\b/giu, "course", "grammar-confused-coarse", "“Of course” is the phrase; coarse means rough.", 1],
+    [/\bgolf\s+(coarse)\b/giu, "course", "grammar-confused-coarse", "A golf course is the ground played on; coarse means rough.", 1],
+    [/\b(piece)(?=\s+of\s+mind\b)/giu, "peace", "grammar-confused-peace", "“Peace of mind” is calm; a piece is a part.", 1],
+    [/\b(piece)(?=\s+and\s+quiet\b)/giu, "peace", "grammar-confused-peace", "“Peace and quiet” is calm; a piece is a part.", 1],
+    [/\b(right)(?=\s+of\s+passage\b)/giu, "rite", "grammar-confused-rite", "A “rite of passage” is a ritual; right means correct.", 1],
+    // "play a roll" is never the bread: the play/starring frame pins the
+    // part-reading, while dinner and bakery rolls never match it.
+    [/\b(play|played|playing|plays)\s+((?:a|an|the|his|her|their|our|my|your|key|major|leading|starring|crucial|central|big|small|important|vital|pivotal|supporting|cameo)\s+){1,2}(roll)\b/giu, "role", "grammar-confused-roll", "A role is a part played; a roll is bread or a turn.", 3],
+    // "teaming up with" collaborates, so only a with-phrase naming a
+    // multitude (tourists, problems) reads as teeming (full of).
+    [/\b(teaming)(?=\s+with\s+(?:tourists?|visitors?|crowds?|fans?|people|problems?|errors?|mistakes?|issues?|cars?|bacteria|germs?|talent|options?|shoppers?|protesters?|wildlife|fish|birds?)\b)/giu, "teeming", "grammar-confused-teem", "“Teeming with” means full of; teaming up means collaborating.", 1],
+    [/\b(weather)(?=\s+(?:you|he|she|it|we|they|I|or\s+not)\b)/giu, "whether", "grammar-confused-weather", "“Whether you like it” gives alternatives; weather is atmospheric.", 1],
+    [/\b(sweet|chocolate)\s+(desert)\b/giu, "dessert", "grammar-confused-dessert", "Dessert is the sweet course; a desert is arid land.", 2],
+    [/\b(new|different|fresh|another)\s+(angel)(?=\s+on\b)/giu, "angle", "grammar-confused-angle", "A new angle on a problem is a perspective; an angel is celestial.", 2],
+    // "his medal collection" owns medals, so collection-words after medal
+    // keep the award-reading and never match.
+    [/\b(?:his|her|their|true)\s+(medal)\b(?!\s+(?:collection|collections|cabinet|cases?|ceremon(?:y|ies)|winners?|tables?|hopes?|tally|count|designs?)\b)/giu, "mettle", "grammar-confused-mettle", "Mettle is courage under test; a medal is an award.", 1],
+    [/\b(?:won|win|wins|earn|earns|earned|deserve|deserves|deserved|awarded)\s+(?:a|another|the|his|her|their)?\s*(mettle)\b/giu, "medal", "grammar-confused-medal", "A medal is the award; mettle is courage.", 1],
+    [/\b(meddle)\s+detector\b/giu, "metal", "grammar-confused-metal", "A metal detector finds metal; to meddle is to interfere.", 1],
+    [/\bcourt\s+(marshal)\b/giu, "martial", "grammar-confused-martial", "A court martial is a military trial; a marshal enforces law.", 1],
+    [/\b(too|very|so|quite|how)\s+(lose)\b/giu, "loose", "grammar-confused-loose", "Loose means not tight; lose means misplace or fail to win.", 2],
+    // "cut loose" and "let loose" end the phrase or continue with
+    // somewhere, never with these objects — so only these followers flip.
+    [/\b(loose)(?=\s+(?:weight|games?|match(?:es)?|keys|phone|job|temper|count|track|faith|hope|money|pounds|out)\b)/giu, "lose", "grammar-confused-loose", "Lose means misplace or fail to win; loose means not tight.", 1],
+    [/\b(a|one|deep|big|last|final|slow|shallow)\s+(breathe)\b/giu, "breath", "grammar-confused-breath", "Breath is the noun; breathe is the verb.", 2],
+    [/\bto\s+(breath)\b(?!\s+(?:mints?|fresheners?|tests?|alysers?|alyzers?))/giu, "breathe", "grammar-confused-breath", "Breathe is the verb; breath is the noun.", 1],
+    [/\b(a|an|the|this|that|clever|ingenious|new|electronic|useful|simple|literary)\s+(devise)\b/giu, "device", "grammar-confused-device", "A device is a gadget; devise is the verb (plan).", 2],
+    [/\b(these|those)\s+(devise)\b/giu, "devices", "grammar-confused-device", "Devices are gadgets; devise is the verb (plan).", 2],
+    // "a full complement of staff" is the complete crew; the praise
+    // reading needs a pay/give verb, which takes the reverse fix.
+    [/\b(full|complete)\s+(compliment)\s+of\b/giu, "complement", "grammar-confused-complement", "A full complement is the complete set; a compliment is praise.", 2],
+    [/\b(paid|pay|pays|paying|gave|give|gives|giving|offered|deserve|deserves|deserved)\b\s+(?:(?:him|her|them|me|us|you)\s+)?(?:a\s+)?(complement)\b/giu, "compliment", "grammar-confused-compliment", "A compliment is praise; a complement completes something.", 1],
+    [/\blet\s+me\s+(complement)\b/giu, "compliment", "grammar-confused-compliment", "A compliment is praise; a complement completes something.", 1],
+    [/\b(discreet)\s+(components?|parts?|variables?|units?|steps?|stages?|trials?|categor(?:y|ies)|entities|values|signals?|packets?|intervals?|models|systems)\b/giu, "discrete", "grammar-confused-discrete", "Discrete means separate; discreet means tactful.", 1],
+    [/\b(discrete)\s+(inquir(?:y|ies)|charm|meetings?|words?|envelopes?|packaging|locations?|affairs?|glances?|nods?)\b/giu, "discreet", "grammar-confused-discreet", "Discreet means tactful; discrete means separate.", 1],
+    [/\b(seek|seeks|sought|seeking)\s+(council)\b/giu, "counsel", "grammar-confused-counsel", "Counsel is advice; a council is an assembly.", 2],
+    [/\b(city|town|parish|county|district|borough|student|works)\s+(counsel)\b/giu, "council", "grammar-confused-council", "A council is an assembly; counsel is advice.", 2],
+    [/\b(moral|ethical|guiding|basic|core|general|key|first|fundamental|underlying|religious)\s+(principal)\b/giu, "principle", "grammar-confused-principle", "A principle is a rule; a principal heads a school.", 2],
+    [/\b(school|college)\s+(principle)\b/giu, "principal", "grammar-confused-principal", "The principal heads a school; a principle is a rule.", 2],
+    [/\b(stationery)\s+(bikes?|bicycles?|vehicles?|trains?|buses?|traffic|engines?|cars?)\b/giu, "stationary", "grammar-confused-stationary", "Stationary means not moving; stationery is writing paper.", 1],
+    [/\b(stationary)\s+(cupboards?|supplies|orders?)\b/giu, "stationery", "grammar-confused-stationery", "Stationery is writing paper; stationary means not moving.", 1],
+    [/\b(construction|building|web|website|internet|camp|campsite|caravan|heritage)\s+(sight)\b/giu, "site", "grammar-confused-site", "A site is a location; a sight is something seen.", 2],
+    [/\b(straight\s+jacket)\b/giu, "straitjacket", "grammar-confused-strait", "A straitjacket restrains; straight means not bent.", 1],
+    [/\b(apart\s+of)\b/giu, "a part of", "grammar-apart-of", "“Apart from” means except; “a part of” means belonging to.", 1],
+    // The adjective reading ("everyday life") never has a verb or
+    // this/that/it before it, so only those shapes flip to two words.
+    [/\b(go|goes|went|do|does|did|run|runs|ran|walk|walks|walked|eat|eats|ate|meet|meets|met|rain|rains|happen|happens|occur|occurs|arrive|arrives|work|works|play|plays|live|lives|lived|shop|shops|study|studies|drive|drives|train|trains|swim|swims)((?:\s+[\p{L}']+){0,2}?)\s+(everyday)(?!-)(?=\s*(?:$|[.,!?;:])|\s+(?:to|and|but|or|nor|for|before|after|while|when|because|if|with|on|in|at|from)\b(?!-))/giu, "every day", "grammar-everyday", "“Every day” (each day) is two words; everyday is an adjective (“everyday life”).", 3],
+    [/\b(this|that|it)\s+(everyday)(?!-)(?=\s*(?:$|[.,!?;:])|\s+(?:to|and|but|or|nor|for|before|after|while|when|because|if|with|on|in|at|from)\b(?!-))/giu, "every day", "grammar-everyday", "“Every day” (each day) is two words; everyday is an adjective (“everyday life”).", 2],
+    [/\b(irregardless)\b/giu, "regardless", "grammar-confused-regardless", "“Regardless” is the standard form.", 1],
+    // The literal ability-reading ("if you could care less, try harder")
+    // keeps the phrase; everywhere else it is the “couldn’t” idiom. Capture
+    // that prefix instead of using variable-length lookbehind, which can
+    // rescan a long whitespace run quadratically in V8.
+    [/(?:\b(if|whether)\s+you\s+)?\b(could)\s+care\s+less\b/giu, "couldn't", "grammar-idiom-care-less", "The idiom is “couldn’t care less” (caring is impossible), not “could care less”.", 2],
+];
+const triggers = ["your", "your", "your", "its", "its", "its", "your", "its", "their", "there", "then", "of", "affect", "effect", "to", "too", "advice", "advise", "loose", "ought", "different", "who's", "bare", "pour", "tow", "reign", "reign", "interest|curiosity", "phase", "phased", "hone", "seeded", "baited", "same", "intensive", "extract", "havoc", "coarse", "coarse", "piece", "piece", "right", "roll", "teaming", "weather", "desert", "angel", "medal", "mettle", "meddle", "marshal", "lose", "loose", "breathe", "breath", "devise", "devise", "compliment", "complement", "complement", "discreet", "discrete", "council", "counsel", "principal", "principle", "stationery", "stationary", "sight", "jacket", "apart", "everyday", "everyday", "irregardless", "care less"];
+// Plural-looking nouns that are singular or number-ambiguous in ordinary
+// prose: academic fields take singular agreement, and "data"/"media" are
+// correctly plural in technical and academic registers. A precision rule
+// declines to judge them rather than "fixing" correct prose.
+const AMBIGUOUS_NUMBER_NOUNS = /(?:headquarters|means|economics|statistics|politics|ethics|linguistics|classics|data|media)$/iu;
+// Subjects that are plural (or number-ambiguous) without ending in -s:
+// plural pronouns, generic plurals ("the rich get richer"), adjectives
+// used as plural nouns ("the poor show little interest"), ordinals used
+// collectively ("the first show courage"), and invariant nouns.
+const PLURAL_OR_AMBIGUOUS_SUBJECTS = new Set([
+    "i", "you", "we", "they", "first", "second", "third", "fourth", "fifth",
+    "last", "best", "worst", "rest", "most", "least", "following",
+    "poor", "rich", "young", "old", "elderly", "unemployed", "homeless",
+    "blind", "deaf", "disabled", "needy", "wealthy", "brave", "meek",
+    "accused", "dead", "living", "missing", "wounded",
+    "data", "media", "police", "sheep", "deer", "fish", "aircraft", "offspring",
+    "couple", "pair", "youth",
+]);
+// En-GB collective nouns take plural agreement ("Our team show promise"
+// is correct in London). In en-US the singular is required, so the rule
+// still fires there.
+const COLLECTIVE_NOUNS_GB = new Set([
+    "team", "committee", "government", "family", "company", "jury", "audience",
+    "staff", "crew", "council", "board", "parliament", "cabinet", "firm",
+    "group", "class", "club", "party", "band", "orchestra", "choir", "troupe",
+    "public", "press", "management", "workforce", "enemy", "crowd", "majority",
+    "minority",
+]);
+const agreementPatterns = [
+    [/\b(he|she|it)\s+(are|were|have|do)\b/giu, { are: "is", were: "was", have: "has", do: "does" }],
+    [/\b(they|we|you)\s+(is|was|has|does)\b/giu, { is: "are", was: "were", has: "have", does: "do" }],
+    [/\b(?:the|this|that|my|your|our|their)\s+([\p{L}][\p{L}'’-]*)\s+(is|was|has|does)\b/giu, { is: "are", was: "were", has: "have", does: "do" }],
+    [/\b(?:the|this|that|my|your|our|their)\s+([\p{L}][\p{L}'’-]*)\s+(are|were|have|do)\b/giu, { are: "is", were: "was", have: "has", do: "does" }],
+    [/\b(?:the|these|those)\s+(?:latest|final|overall|main|primary|key|new|old)\s+([\p{L}][\p{L}'’-]*)\s+(is|was|has|does|are|were|have|do)\b/giu, { is: "are", was: "were", has: "have", does: "do", are: "is", were: "was", have: "has", do: "does" }],
+];
+// Auxiliary verbs end in -s too, but the patterns above own them: "The
+// results is" and "The results has" are already reported with the right
+// fix, so this loop only sees lexical verbs.
+const AUXILIARY_VERB_FORMS = new Set(["is", "are", "was", "were", "has", "have", "does", "do", "am"]);
+// Singular subject + base-form lexical verb ("The result show"). The mirror
+// image of the loop above: the subject must be singular-looking and the
+// word after it an unambiguous base-form verb. Every guard below is bought
+// with a real false positive the unguarded pattern reported during
+// development, so the rule stays miss-never-FP on correct prose.
+const BASE_FORM_VERBS = new Set([
+    "make", "write", "keep", "use", "build", "show", "tell", "need", "want",
+    "give", "take", "come", "run", "seem", "appear", "remain", "contain",
+    "include", "require", "provide", "offer", "say", "get", "find", "follow",
+    "help", "work", "play", "move", "turn", "start", "end", "mean", "leave",
+    "change", "grow", "belong", "speak", "drive", "eat", "drink", "stand",
+    "cover", "vary",
+]);
+// Common base-form verbs used only to recognise the real predicate after a
+// noun-noun compound ("The book cover looks good", "The trade show opens
+// tomorrow"). Kept separate from BASE_FORM_VERBS so the guard can see a
+// following verb without widening which words the rule flags.
+const COMMON_VERBS = new Set([
+    "accept", "achieve", "act", "add", "agree", "allow", "answer", "apply",
+    "argue", "arrive", "ask", "avoid", "become", "begin", "believe", "break",
+    "bring", "buy", "call", "carry", "catch", "check", "choose", "claim",
+    "close", "compare", "complete", "consider", "continue", "create",
+    "decide", "deliver", "depend", "describe", "develop", "die", "differ",
+    "discover", "draw", "drop", "expect", "explain", "fall", "feel", "fight",
+    "fill", "finish", "fit", "fly", "forget", "happen", "hear", "hold",
+    "hope", "improve", "increase", "involve", "join", "know", "lead", "learn",
+    "lie", "like", "listen", "live", "look", "lose", "love", "manage",
+    "matter", "meet", "mention", "occur", "open", "own", "pay", "prefer",
+    "prepare", "present", "produce", "pull", "push", "raise", "reach",
+    "read", "realise", "realize", "receive", "recognise", "recognize",
+    "reduce", "reflect", "remember", "remove", "repeat", "replace",
+    "represent", "rest", "return", "rise", "save", "see", "seek", "sell",
+    "send", "serve", "share", "sing", "sit", "sleep", "solve", "stay",
+    "stop", "study", "succeed", "suggest", "support", "talk", "teach",
+    "tend", "thank", "think", "touch", "travel", "try", "understand",
+    "visit", "wait", "walk", "watch", "wear", "wish", "wonder", "worry",
+]);
+// Past tenses identical to the base form ("The report cost millions" is
+// the past tense, not an agreement error).
+const SAME_FORM_PAST_VERBS = new Set([
+    "cost", "hit", "hurt", "cut", "put", "set", "shut", "split", "spread",
+    "cast", "burst", "quit", "let", "read", "bid", "thrust",
+]);
+// The subjunctive after a mandative governor ("demand the result show")
+// takes the base form even with a singular subject.
+const MANDATIVE_GOVERNORS = new Set([
+    "demand", "suggest", "require", "request", "propose", "recommend", "insist",
+    "ask", "order", "urge", "prefer", "advise", "move", "decree", "stipulate",
+]);
+const MANDATIVE_NOUNS = new Set([
+    "demand", "request", "requirement", "proposal", "recommendation",
+    "insistence", "order", "preference",
+]);
+// Participial adjectives in subject position ("the delivered work") are
+// adjectives, not subjects: the word after them is the head noun, which
+// this rule must not "correct". Genuine errors with an attributive
+// participle ("the detailed report cover …") are conceded as misses —
+// the participial shape is far more often correct business prose.
+const EN_PARTICIPLES = new Set([
+    "broken", "chosen", "driven", "fallen", "forgotten", "frozen", "given",
+    "hidden", "mistaken", "proven", "risen", "stolen", "taken", "written",
+    "beaten", "bitten", "shaken", "torn", "worn", "sunken", "swollen",
+]);
+// Words after the candidate that prove it is a noun, not a verb: an
+// infinitive ("the right show to watch"), a coordinator ("show and prove"
+// needs two fixes, not a half-fix), an auxiliary ("the take was huge"),
+// or the head of a relative clause ("the one show I like").
+const NOUN_PROVING_FOLLOWERS = new Set([
+    "to", "and", "or", "i", "you", "he", "she", "it", "we", "they",
+    "who", "which", "whom", "whose", "that",
+]);
+// Comma splice before a demonstrative subject + be ("…, the other two
+// are …"). The comma joins two independent clauses; the fix starts a new
+// sentence. Narrow by construction: only this/that/these/those + a be
+// verb, and only when the segment before the comma contains a finite verb
+// — greetings and fragments ("Yes, this is fine") have none and are left
+// alone. A preceding colon properly introduces the clause, and "that is
+// to say" parentheticals are idiomatic, so both are excluded.
+const FINITE_VERB_BEFORE_COMMA = /\b(am|is|are|was|were|be|been|being|has|have|had|do|does|did|can|could|shall|should|will|would|may|might|must)\b|[\p{L}]ed\b/iu;
+// A leading subordinator or preposition ("If the text changed, the
+// rewrite is rejected") makes the first half dependent, so the comma
+// joins it to its main clause correctly — there is no splice. The
+// opener can be a single word or a multi-word phrase ("Given that the
+// server was down", "Based on the report", "Even though it failed"):
+// the finite verb inside its complement does not make the first half an
+// independent clause.
+const SUBORDINATE_OPENER = /^\s*(?:(?:if|when|whenever|where|wherever|whoever|whatever|whichever|because|although|though|while|whereas|since|as|unless|until|after|before|once|whether|even|lest|provided|providing|supposing|assuming|given|considering|regarding|concerning|notwithstanding|despite|judging|speaking|looking|talking|seeing|according|compared|thanks|instead|regardless|based|owing|due|following|unlike|like|including|excluding|besides|beyond|versus|via|per|except|save|than|having|during|without|with|for|to|from|by|at|in|on|of|off|down|about|above|against|amid|atop|barring|circa|counting|excepting|minus|pace|past|pending|plus|post|respecting|sans|times|toward|towards|underneath|up|upon|within|worth|near|opposite|round|till|unto|inside|outside|between|among|amongst|around|behind|below|beneath|beside|across|along|through|throughout|over|under|into|onto)\b|(?:in\s+case|in\s+order|in\s+spite\s+of|in\s+addition\s+to|in\s+light\s+of|in\s+view\s+of|in\s+that|in\s+the\s+event|in\s+the\s+case|in\s+the\s+sense|in\s+the\s+hope|in\s+the\s+belief|in\s+the\s+knowledge|in\s+the\s+confidence|in\s+the\s+expectation|in\s+the\s+assumption|in\s+the\s+understanding|in\s+the\s+conviction|in\s+the\s+view|in\s+the\s+opinion|in\s+the\s+face|in\s+the\s+middle|in\s+terms\s+of|in\s+front\s+of|in\s+place\s+of|in\s+return\s+for|on\s+the\s+grounds|on\s+the\s+basis|on\s+the\s+understanding|on\s+the\s+condition|on\s+the\s+assumption|on\s+the\s+premise|on\s+the\s+theory|on\s+top\s+of|on\s+behalf\s+of|on\s+account\s+of|by\s+the\s+time|by\s+means\s+of|by\s+virtue\s+of|by\s+way\s+of|at\s+the\s+time|at\s+the\s+end|at\s+the\s+start|at\s+the\s+same\s+time|with\s+regard\s+to|with\s+respect\s+to|with\s+reference\s+to|with\s+what|for\s+the\s+sake\s+of|for\s+fear\s+that|for\s+fear\s+of|for\s+what|to\s+the\s+extent\s+that|to\s+the\s+degree\s+that|to\s+the\s+point\s+that|to\s+the\s+point\s+where|to\s+the\s+effect\s+that|now\s+that|so\s+that|every\s+time|each\s+time|any\s+time|next\s+time|last\s+time|the\s+moment|the\s+instant|the\s+minute|the\s+day|the\s+first\s+time|the\s+last\s+time|the\s+next\s+time|no\s+matter|that\s+said|that\s+being\s+said|all\s+things\s+considered|having\s+said\s+that|ahead\s+of|out\s+of|up\s+to|prior\s+to)\b)/iu;
+// A leading parenthetical or prepositional phrase ("In fact, …", "On
+// the whole, …", "Based on the report, …", "That said, …") is not part
+// of the clause that follows it. Strip it before the opener check so a
+// genuine splice after the phrase ("In fact, the server was down, the
+// launch was delayed.") is still caught.
+const LEADING_PARENTHETICAL = /^\s*(?:in\s+fact|in\s+short|in\s+brief|in\s+sum|in\s+conclusion|in\s+summary|in\s+general|in\s+particular|in\s+contrast|in\s+comparison|in\s+addition|in\s+reality|in\s+truth|in\s+fairness|in\s+hindsight|in\s+retrospect|in\s+effect|in\s+practice|in\s+theory|in\s+detail|in\s+full|in\s+part|in\s+person|in\s+public|in\s+private|in\s+secret|in\s+advance|in\s+turn|in\s+total|in\s+all|in\s+essence|in\s+a\s+nutshell|in\s+a\s+word|in\s+a\s+sense|in\s+a\s+way|in\s+some\s+ways|in\s+many\s+ways|in\s+most\s+cases|in\s+some\s+cases|in\s+any\s+case|in\s+either\s+case|in\s+that\s+case|in\s+this\s+case|in\s+the\s+same\s+way|in\s+the\s+same\s+vein|in\s+the\s+meantime|in\s+the\s+long\s+run|in\s+the\s+short\s+term|in\s+the\s+long\s+term|in\s+the\s+first\s+place|in\s+the\s+second\s+place|in\s+the\s+last\s+analysis|in\s+the\s+final\s+analysis|in\s+the\s+grand\s+scheme|in\s+the\s+end|in\s+the\s+past|in\s+the\s+future|in\s+the\s+beginning|in\s+other\s+words|in\s+my\s+opinion|in\s+my\s+view|in\s+response|in\s+reply|on\s+the\s+other\s+hand|on\s+the\s+contrary|on\s+the\s+whole|on\s+balance|on\s+average|on\s+occasion|on\s+purpose|on\s+second\s+thought|on\s+the\s+face\s+of\s+it|on\s+the\s+surface|at\s+first|at\s+last|at\s+least|at\s+most|at\s+once|at\s+present|at\s+the\s+moment|at\s+the\s+same\s+time|at\s+the\s+end\s+of\s+the\s+day|by\s+contrast|by\s+comparison|by\s+then|by\s+now|by\s+and\s+large|by\s+the\s+way|by\s+all\s+means|by\s+no\s+means|by\s+chance|by\s+mistake|by\s+accident|by\s+design|by\s+default|by\s+definition|by\s+extension|by\s+implication|by\s+inference|by\s+analogy|for\s+example|for\s+instance|for\s+now|for\s+once|for\s+the\s+most\s+part|for\s+the\s+time\s+being|for\s+all\s+intents\s+and\s+purposes|for\s+what\s+it's\s+worth|for\s+my\s+part|for\s+one\s+thing|for\s+another\s+thing|for\s+starters|for\s+a\s+start|for\s+a\s+change|for\s+the\s+record|for\s+the\s+sake\s+of\s+argument|to\s+be\s+fair|to\s+be\s+honest|to\s+be\s+frank|to\s+be\s+blunt|to\s+be\s+clear|to\s+be\s+sure|to\s+be\s+precise|to\s+be\s+exact|to\s+begin\s+with|to\s+start\s+with|to\s+sum\s+up|to\s+conclude|to\s+recap|to\s+reiterate|to\s+put\s+it\s+simply|to\s+put\s+it\s+mildly|to\s+put\s+it\s+another\s+way|to\s+say\s+the\s+least|to\s+some\s+extent|to\s+a\s+certain\s+extent|to\s+a\s+large\s+extent|to\s+that\s+end|to\s+this\s+end|to\s+that\s+effect|to\s+no\s+avail|to\s+my\s+surprise|to\s+my\s+knowledge|to\s+the\s+best\s+of\s+my\s+knowledge|to\s+the\s+contrary|to\s+the\s+point|to\s+the\s+letter|to\s+the\s+full|to\s+the\s+core|to\s+the\s+bone|to\s+the\s+hilt|to\s+the\s+max|to\s+the\s+nth\s+degree|to\s+the\s+tune\s+of|to\s+the\s+effect\s+that|to\s+the\s+extent\s+that|to\s+the\s+degree\s+that|to\s+the\s+point\s+where|to\s+the\s+point\s+that|to\s+the\s+extent\s+of|to\s+the\s+exclusion\s+of|to\s+the\s+detriment\s+of|to\s+the\s+benefit\s+of|to\s+the\s+advantage\s+of|to\s+the\s+disadvantage\s+of|to\s+the\s+satisfaction\s+of|to\s+the\s+delight\s+of|to\s+the\s+dismay\s+of|to\s+the\s+horror\s+of|to\s+the\s+surprise\s+of|to\s+the\s+amazement\s+of|to\s+the\s+astonishment\s+of|to\s+the\s+annoyance\s+of|to\s+the\s+irritation\s+of|to\s+the\s+frustration\s+of|to\s+the\s+disappointment\s+of|to\s+the\s+embarrassment\s+of|to\s+the\s+relief\s+of|to\s+the\s+joy\s+of|to\s+the\s+pleasure\s+of|to\s+the\s+amusement\s+of|to\s+the\s+entertainment\s+of|to\s+the\s+confusion\s+of|to\s+the\s+bewilderment\s+of|to\s+the\s+consternation\s+of|to\s+the\s+alarm\s+of|to\s+the\s+shock\s+of|to\s+the\s+horror\s+of|with\s+that|with\s+this|with\s+that\s+said|with\s+all\s+that|with\s+all\s+due\s+respect|of\s+course|of\s+all\s+things|of\s+all\s+people|of\s+all\s+places|of\s+all\s+times|of\s+all\s+the\s+nerve|of\s+all\s+the\s+cheek|of\s+all\s+the\s+luck|of\s+all\s+the\s+things|of\s+all\s+the\s+people|of\s+all\s+the\s+places|of\s+all\s+the\s+times|of\s+all\s+the\s+days|of\s+all\s+the\s+nights|of\s+all\s+the\s+weeks|of\s+all\s+the\s+months|of\s+all\s+the\s+years|of\s+all\s+the\s+moments|of\s+all\s+the\s+seconds|of\s+all\s+the\s+minutes|of\s+all\s+the\s+hours|of\s+all\s+the\s+mornings|of\s+all\s+the\s+afternoons|of\s+all\s+the\s+evenings|of\s+all\s+the\s+weekends|of\s+all\s+the\s+holidays|of\s+all\s+the\s+seasons|of\s+all\s+the\s+weather|of\s+all\s+the\s+traffic|of\s+all\s+the\s+gall|of\s+all\s+the\s+audacity|of\s+all\s+the\s+impudence|of\s+all\s+the\s+insolence|of\s+all\s+the\s+impertinence|of\s+all\s+the\s+presumption|of\s+all\s+the\s+effrontery|of\s+all\s+the\s+temerity|of\s+all\s+the\s+brass|that\s+said|that\s+being\s+said|all\s+things\s+considered|having\s+said\s+that|after\s+all|above\s+all)\s*,/iu;
+// Existential agreement ("There is three people", "There are a problem").
+// There is a dummy subject: the verb agrees with the noun phrase after it.
+// Only unambiguous shapes fire. The contracted "there's + plural" is
+// idiomatic in casual speech and deliberately left alone (locked by an
+// FP test); a bare "There is" has no such excuse. Mass and invariant
+// nouns (fish, politics) and "no" determiners are never judged.
+const EXISTENTIAL_PLURALS = new Set([
+    "these", "those", "several", "many", "few", "both", "multiple",
+    "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve",
+]);
+// "There are a lot of reasons" and "a few/great many" are correct, so
+// the a/an branch skips collective determiners; "one or two" takes the
+// plural by proximity, so that "one" is skipped too.
+const COLLECTIVE_AFTER_A = new Set([
+    "lot", "number", "couple", "few", "many", "group", "series", "range",
+    "total", "variety", "deal", "dozen", "hundred", "thousand", "million",
+]);
+// The object of a preposition coordinated with "I" ("between you and I",
+// "he gave it to John and I"). A preposition always governs the objective
+// case, so the stranded "I" is corrected to "me" — always lowercase, since
+// a capitalised "I" never legitimately follows a coordinator here and
+// preserveCase would produce "Me". When a verb follows the "I" the
+// coordinator belongs to a new clause ("for work and I need a break"), so
+// verb-followers are left alone.
+const OBJECT_PREPOSITIONS = new Set([
+    "between", "for", "with", "to", "from", "by", "of", "about", "against",
+    "among", "around", "without", "toward", "towards", "upon", "via",
+    "including", "except", "besides",
+]);
+// Double comparatives and superlatives ("more better", "most biggest").
+// "More"/"most" never precede an already-inflected form, so a curated
+// set is enough — morphology alone would catch nouns like "water" and
+// "power". Hyphenated compounds ("best-sellers") are excluded.
+const DOUBLE_COMPARATIVES = new Set([
+    "better", "best", "worse", "worst", "lesser", "least",
+    "bigger", "biggest", "smaller", "smallest", "greater", "greatest",
+    "higher", "highest", "lower", "lowest", "larger", "largest",
+    "faster", "fastest", "stronger", "strongest", "longer", "longest",
+    "newer", "newest", "older", "oldest", "younger", "youngest",
+    "easier", "easiest", "happier", "happiest", "simpler", "simplest",
+    "earliest", "latest", "taller", "tallest", "shorter", "shortest",
+    "quicker", "quickest", "slower", "slowest", "sooner",
+    "louder", "loudest", "quieter", "quietest", "brighter",
+    "darker", "darkest", "warmer", "warmest", "colder", "coldest",
+    "harder", "hardest", "deeper", "deepest", "closer", "closest",
+    "wider", "widest", "cleaner", "cleanest", "cheaper", "cheapest",
+    "safer", "safest", "nicer", "nicest", "poorer", "poorest",
+    "richer", "richest",
+]);
+// Perfect forms take the past participle, never the simple past ("I have
+// went" -> "gone", "could have saw" -> "seen"). Only forms where past
+// and participle differ are listed, so correct writing ("have taken",
+// "have cut") never matches. Guarded readings: determiners before
+// tool-nouns ("have a saw"), bit-parts, lay members, dove-grey paint,
+// hyphenated compounds, and Titlecase proper nouns. "rose" is deliberately
+// absent: after have it is far more often a flower. "gotten" maps to
+// "got", the en-GB form.
+const HAVE_TO_PARTICIPLE = {
+    went: "gone", came: "come", became: "become", overcame: "overcome",
+    saw: "seen", took: "taken", mistook: "mistaken", undertook: "undertaken",
+    shook: "shaken", stole: "stolen", spoke: "spoken", broke: "broken",
+    chose: "chosen", drove: "driven", wrote: "written", rode: "ridden",
+    tore: "torn", wore: "worn", swore: "sworn", bore: "borne", born: "borne",
+    fell: "fallen", forgot: "forgotten", gave: "given", hid: "hidden",
+    withdrew: "withdrawn", underwent: "undergone", overtook: "overtaken",
+    ate: "eaten", drank: "drunk", swam: "swum", began: "begun", ran: "run",
+    sang: "sung", rang: "rung", sank: "sunk", sprang: "sprung",
+    stank: "stunk", shrank: "shrunk", blew: "blown", drew: "drawn",
+    flew: "flown", froze: "frozen", grew: "grown", knew: "known",
+    threw: "thrown", did: "done", woke: "woken", beat: "beaten",
+    bit: "bitten", lay: "lain", dove: "dived", gotten: "got",
+};
+const HAVE_PAST_PATTERN = Object.keys(HAVE_TO_PARTICIPLE).sort((a, b) => b.length - a.length).join("|");
+// A determiner just before the verb ("have a saw") is the noun reading,
+// never the perfect tense.
+const DETERMINER_BEFORE_NOUN = /(?:^|[^\p{L}])(?:a|an|the|this|that|these|those|my|your|his|her|its|our|their|some|any|no|every|each|several|many|few|two|three|four|five|six|seven|eight|nine|ten|both|all|other|another|such|what|which|whose)\s+$/iu;
+const BIT_PART_FOLLOWERS = new Set(["part", "role", "parts", "roles"]);
+const LAY_MEMBER_FOLLOWERS = new Set(["member", "members", "person", "people", "reader", "readers"]);
+// After do/does/did the verb is the base form ("didn't went" ->
+// "didn't go"). Every key differs from its base, so correct writing
+// never matches; Titlecase guards proper nouns ("Did Rose call?").
+const DID_TO_BASE = {
+    went: "go", came: "come", saw: "see", took: "take", made: "make",
+    got: "get", knew: "know", thought: "think", felt: "feel",
+    became: "become", brought: "bring", began: "begin", kept: "keep",
+    held: "hold", wrote: "write", stood: "stand", heard: "hear",
+    meant: "mean", paid: "pay", met: "meet", ran: "run", sat: "sit",
+    spoke: "speak", drove: "drive", broke: "break", chose: "choose",
+    wore: "wear", tore: "tear", fell: "fall", forgot: "forget",
+    gave: "give", hid: "hide", rode: "ride", rang: "ring", rose: "rise",
+    sank: "sink", sang: "sing", shook: "shake", shot: "shoot",
+    slept: "sleep", slid: "slide", stole: "steal", stuck: "stick",
+    struck: "strike", swore: "swear", swept: "sweep", swung: "swing",
+    threw: "throw", woke: "wake", won: "win", lost: "lose", sold: "sell",
+    sent: "send", spent: "spend", built: "build", lent: "lend",
+    said: "say", did: "do", done: "do", had: "have",
+    has: "have", was: "be", were: "be", been: "be", ate: "eat",
+    drank: "drink", swam: "swim", blew: "blow", drew: "draw",
+    flew: "fly", froze: "freeze", grew: "grow", withdrew: "withdraw",
+    undertook: "undertake", mistook: "mistake", bore: "bear", bit: "bite",
+    dug: "dig", found: "find", founded: "found",
+    stung: "sting", strung: "string", flung: "fling",
+    clung: "cling", slung: "sling", hung: "hang", wept: "weep",
+    crept: "creep", dreamt: "dream", learnt: "learn", burnt: "burn",
+    spoilt: "spoil", spelt: "spell", spilt: "spill", smelt: "smell",
+    knelt: "kneel", dealt: "deal", shone: "shine", lit: "light",
+    led: "lead", laid: "lay", lain: "lie", dove: "dive", pled: "plead",
+    gotten: "get",
+};
+const DID_PAST_PATTERN = Object.keys(DID_TO_BASE).sort((a, b) => b.length - a.length).join("|");
+// Singular distributives take singular verbs ("each have" -> "has",
+// "everyone don't" -> "doesn't"). The verb list is closed: only plural
+// verb forms match, so correct singulars never fire. Guards: time
+// adverbials ("every day do your best"), reciprocals ("each other"),
+// plural middle nouns (a determiner error, not a verb error), neither/nor
+// inversion ("neither have I"), mandative subjunctives ("require each
+// have"), and hypothetical "were".
+const EACH_BASES = [
+    "want", "need", "like", "love", "hate", "know", "think", "feel",
+    "seem", "appear", "believe", "consider", "prefer", "remember",
+    "forget", "try", "study", "carry", "worry", "hurry", "cry",
+    "fly", "say", "pay", "play", "stay", "enjoy", "agree", "see",
+    "make", "take", "come", "run", "get", "find", "follow", "help",
+    "work", "move", "start", "end", "mean", "leave", "change",
+    "grow", "belong", "speak", "drive", "eat", "drink", "stand",
+    "cover", "vary", "require", "provide", "offer", "include",
+    "contain", "remain", "show", "tell", "use", "keep", "write", "build",
+];
+const EACH_VERB_PATTERN = ["haven't", "don't", "have", "are", "were", "do", ...EACH_BASES].join("|");
+const EACH_TIME_WORDS = new Set(["day", "days", "morning", "evening", "night", "week", "weeks", "month", "months", "year", "years", "time"]);
+// A bare "each" before a verb that is also a noun ("each change", "each
+// build", "each make of car") is usually a determiner + noun phrase, not
+// the pronoun "each" + verb. Only a direct object after the candidate
+// proves the verb frame ("each change their mind", "each need a break");
+// an auxiliary, preposition, relative, conjunction or end of clause is
+// the noun phrase's own predicate or modifier ("each change is reviewed",
+// "each change to the document", "each change and each update").
+const EACH_OBJECT_FOLLOWERS = new Set([
+    "a", "an", "the", "my", "your", "his", "her", "its", "our", "their",
+    "me", "you", "him", "us", "them", "it",
+]);
+const EACH_BASE_VERBS = new Set(EACH_BASES);
+const EACH_TO_SINGULAR = { have: "has", are: "is", were: "was", do: "does", "don't": "doesn't", "haven't": "hasn't" };
+const PLURAL_ONLY_TO_SINGULAR = {
+    phenomena: "phenomenon", criteria: "criterion", theses: "thesis",
+    analyses: "analysis", hypotheses: "hypothesis", parentheses: "parenthesis",
+    strata: "stratum", oases: "oasis",
+};
+const ONE_OF_THE_TO_PLURAL = {
+    reason: "reasons", problem: "problems", issue: "issues", thing: "things",
+    way: "ways", day: "days", week: "weeks", month: "months", year: "years",
+    man: "men", woman: "women", child: "children", mistake: "mistakes",
+    factor: "factors", cause: "causes", feature: "features", benefit: "benefits",
+    risk: "risks", challenge: "challenges", question: "questions",
+    book: "books", film: "films", song: "songs", student: "students",
+    member: "members", employee: "employees", customer: "customers",
+    company: "companies", city: "cities", country: "countries", place: "places",
+    time: "times", part: "parts", aspect: "aspects",
+};
+// The subject mirror of the between-you-and-I rule: "John and me went"
+// and clause-initial "Me and John went" take "I", as does the
+// hypercorrect "John and myself attended". Prepositional objects ("for
+// John and me, yesterday was hard") and transitive governors ("tell John
+// and me lies") are skipped by checking what stands before the name; a
+// verb must follow the pronoun, otherwise the phrase is a fragment.
+const SUBJECT_PRONOUN_GOVERNORS = new Set([
+    ...TRANSITIVE_GOVERNORS, "tell", "told", "show", "showed", "teach",
+    "taught", "offer", "offered", "promise", "promised", "pay", "paid",
+    "wish", "grant", "granted",
+]);
+// Possessive pronouns never take an apostrophe ("its'" -> "its"). A
+// word that directly follows an opening quote ('its') is quoted speech —
+// writers quote a word to discuss it — not a typo, so it is left alone.
+// A genuine typo never abuts an opening quote.
+const POSSESSIVE_NO_APOSTROPHE = {
+    "its'": "its", "your's": "yours", "our's": "ours", "their's": "theirs", "her's": "hers",
+};
+const QUOTE_CHARS = new Set(["'", "’", '"', "“", "”", "‘", "«", "»"]);
+// Countable nouns take "fewer"/"many"/"number", not "less"/
+// "much"/"amount". The noun list is closed, mass nouns never match, and
+// the idiomatic frames ("less than five", "one less thing", "much
+// less", "a less ...") are skipped.
+const COUNTABLE_PLURALS = ["people", "children", "men", "women", "cars", "mistakes", "errors", "problems", "issues", "options", "choices", "things", "items", "cases", "members", "workers", "students", "pupils", "patients", "customers", "clients", "guests", "visitors", "words", "pages", "minutes", "hours", "days", "weeks", "months", "years", "deaths", "injuries", "accidents", "crimes", "jobs", "houses", "homes", "shops", "stores", "schools", "hospitals", "dogs", "cats", "birds", "trees", "flowers", "books", "films", "songs", "girls", "boys"];
+const COUNTABLE_PATTERN = COUNTABLE_PLURALS.join("|");
+const UNCOUNTABLE_TO_SINGULAR = {
+    informations: "information", advices: "advice", furnitures: "furniture", equipments: "equipment", luggages: "luggage",
+};
 function findPrecisionGrammarIssues(text, preferences, document = parseDocument(text)) {
     const issues = [];
     const lowerText = text.toLocaleLowerCase();
@@ -2205,41 +2527,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         const start = (match.index ?? 0) + (match[0].toLocaleLowerCase().indexOf(article));
         pushIssue(issues, makeIssue("grammar-article-agreement", start, start + article.length, match[1] ?? article, preserveCase(match[1] ?? article, expected), "grammar", "medium", "Check the article", `Use “${expected}” before “${match[2]}” in this context.`, 0.9, preferences));
     }
-    // Plural-looking nouns that are singular or number-ambiguous in ordinary
-    // prose: academic fields take singular agreement, and "data"/"media" are
-    // correctly plural in technical and academic registers. A precision rule
-    // declines to judge them rather than "fixing" correct prose.
-    const AMBIGUOUS_NUMBER_NOUNS = /(?:headquarters|means|economics|statistics|politics|ethics|linguistics|classics|data|media)$/iu;
-    // Subjects that are plural (or number-ambiguous) without ending in -s:
-    // plural pronouns, generic plurals ("the rich get richer"), adjectives
-    // used as plural nouns ("the poor show little interest"), ordinals used
-    // collectively ("the first show courage"), and invariant nouns.
-    const PLURAL_OR_AMBIGUOUS_SUBJECTS = new Set([
-        "i", "you", "we", "they", "first", "second", "third", "fourth", "fifth",
-        "last", "best", "worst", "rest", "most", "least", "following",
-        "poor", "rich", "young", "old", "elderly", "unemployed", "homeless",
-        "blind", "deaf", "disabled", "needy", "wealthy", "brave", "meek",
-        "accused", "dead", "living", "missing", "wounded",
-        "data", "media", "police", "sheep", "deer", "fish", "aircraft", "offspring",
-        "couple", "pair", "youth",
-    ]);
-    // En-GB collective nouns take plural agreement ("Our team show promise"
-    // is correct in London). In en-US the singular is required, so the rule
-    // still fires there.
-    const COLLECTIVE_NOUNS_GB = new Set([
-        "team", "committee", "government", "family", "company", "jury", "audience",
-        "staff", "crew", "council", "board", "parliament", "cabinet", "firm",
-        "group", "class", "club", "party", "band", "orchestra", "choir", "troupe",
-        "public", "press", "management", "workforce", "enemy", "crowd", "majority",
-        "minority",
-    ]);
-    const agreementPatterns = [
-        [/\b(he|she|it)\s+(are|were|have|do)\b/giu, { are: "is", were: "was", have: "has", do: "does" }],
-        [/\b(they|we|you)\s+(is|was|has|does)\b/giu, { is: "are", was: "were", has: "have", does: "do" }],
-        [/\b(?:the|this|that|my|your|our|their)\s+([\p{L}][\p{L}'’-]*)\s+(is|was|has|does)\b/giu, { is: "are", was: "were", has: "have", does: "do" }],
-        [/\b(?:the|this|that|my|your|our|their)\s+([\p{L}][\p{L}'’-]*)\s+(are|were|have|do)\b/giu, { are: "is", were: "was", have: "has", do: "does" }],
-        [/\b(?:the|these|those)\s+(?:latest|final|overall|main|primary|key|new|old)\s+([\p{L}][\p{L}'’-]*)\s+(is|was|has|does|are|were|have|do)\b/giu, { is: "are", was: "were", has: "have", does: "do", are: "is", were: "was", have: "has", do: "does" }],
-    ];
     for (const [pattern, replacements] of agreementPatterns) {
         for (const match of text.matchAll(pattern)) {
             const subject = match[1] ?? "";
@@ -2288,10 +2575,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
             pushIssue(issues, makeIssue("grammar-subject-verb-agreement", start, start + verb.length, verb, preserveCase(verb, replacements[verb.toLocaleLowerCase()] ?? verb), "grammar", "high", "Check subject–verb agreement", "The verb should agree with the subject in number.", 0.94, preferences));
         }
     }
-    // Auxiliary verbs end in -s too, but the patterns above own them: "The
-    // results is" and "The results has" are already reported with the right
-    // fix, so this loop only sees lexical verbs.
-    const AUXILIARY_VERB_FORMS = new Set(["is", "are", "was", "were", "has", "have", "does", "do", "am"]);
     for (const match of text.matchAll(/\b(?:the|this|that|my|your|our|their)\s+([\p{L}][\p{L}'’-]*)\s+([\p{L}]+s)\b/giu)) {
         const subject = match[1] ?? "";
         const verb = match[2] ?? "";
@@ -2311,77 +2594,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
             continue;
         pushIssue(issues, makeIssue("grammar-subject-verb-agreement", start, start + verb.length, verb, preserveCase(verb, base), "grammar", "high", "Check subject–verb agreement", "The verb should agree with the subject in number.", 0.9, preferences));
     }
-    // Singular subject + base-form lexical verb ("The result show"). The mirror
-    // image of the loop above: the subject must be singular-looking and the
-    // word after it an unambiguous base-form verb. Every guard below is bought
-    // with a real false positive the unguarded pattern reported during
-    // development, so the rule stays miss-never-FP on correct prose.
-    const BASE_FORM_VERBS = new Set([
-        "make", "write", "keep", "use", "build", "show", "tell", "need", "want",
-        "give", "take", "come", "run", "seem", "appear", "remain", "contain",
-        "include", "require", "provide", "offer", "say", "get", "find", "follow",
-        "help", "work", "play", "move", "turn", "start", "end", "mean", "leave",
-        "change", "grow", "belong", "speak", "drive", "eat", "drink", "stand",
-        "cover", "vary",
-    ]);
-    // Common base-form verbs used only to recognise the real predicate after a
-    // noun-noun compound ("The book cover looks good", "The trade show opens
-    // tomorrow"). Kept separate from BASE_FORM_VERBS so the guard can see a
-    // following verb without widening which words the rule flags.
-    const COMMON_VERBS = new Set([
-        "accept", "achieve", "act", "add", "agree", "allow", "answer", "apply",
-        "argue", "arrive", "ask", "avoid", "become", "begin", "believe", "break",
-        "bring", "buy", "call", "carry", "catch", "check", "choose", "claim",
-        "close", "compare", "complete", "consider", "continue", "create",
-        "decide", "deliver", "depend", "describe", "develop", "die", "differ",
-        "discover", "draw", "drop", "expect", "explain", "fall", "feel", "fight",
-        "fill", "finish", "fit", "fly", "forget", "happen", "hear", "hold",
-        "hope", "improve", "increase", "involve", "join", "know", "lead", "learn",
-        "lie", "like", "listen", "live", "look", "lose", "love", "manage",
-        "matter", "meet", "mention", "occur", "open", "own", "pay", "prefer",
-        "prepare", "present", "produce", "pull", "push", "raise", "reach",
-        "read", "realise", "realize", "receive", "recognise", "recognize",
-        "reduce", "reflect", "remember", "remove", "repeat", "replace",
-        "represent", "rest", "return", "rise", "save", "see", "seek", "sell",
-        "send", "serve", "share", "sing", "sit", "sleep", "solve", "stay",
-        "stop", "study", "succeed", "suggest", "support", "talk", "teach",
-        "tend", "thank", "think", "touch", "travel", "try", "understand",
-        "visit", "wait", "walk", "watch", "wear", "wish", "wonder", "worry",
-    ]);
-    // Past tenses identical to the base form ("The report cost millions" is
-    // the past tense, not an agreement error).
-    const SAME_FORM_PAST_VERBS = new Set([
-        "cost", "hit", "hurt", "cut", "put", "set", "shut", "split", "spread",
-        "cast", "burst", "quit", "let", "read", "bid", "thrust",
-    ]);
-    // The subjunctive after a mandative governor ("demand the result show")
-    // takes the base form even with a singular subject.
-    const MANDATIVE_GOVERNORS = new Set([
-        "demand", "suggest", "require", "request", "propose", "recommend", "insist",
-        "ask", "order", "urge", "prefer", "advise", "move", "decree", "stipulate",
-    ]);
-    const MANDATIVE_NOUNS = new Set([
-        "demand", "request", "requirement", "proposal", "recommendation",
-        "insistence", "order", "preference",
-    ]);
-    // Participial adjectives in subject position ("the delivered work") are
-    // adjectives, not subjects: the word after them is the head noun, which
-    // this rule must not "correct". Genuine errors with an attributive
-    // participle ("the detailed report cover …") are conceded as misses —
-    // the participial shape is far more often correct business prose.
-    const EN_PARTICIPLES = new Set([
-        "broken", "chosen", "driven", "fallen", "forgotten", "frozen", "given",
-        "hidden", "mistaken", "proven", "risen", "stolen", "taken", "written",
-        "beaten", "bitten", "shaken", "torn", "worn", "sunken", "swollen",
-    ]);
-    // Words after the candidate that prove it is a noun, not a verb: an
-    // infinitive ("the right show to watch"), a coordinator ("show and prove"
-    // needs two fixes, not a half-fix), an auxiliary ("the take was huge"),
-    // or the head of a relative clause ("the one show I like").
-    const NOUN_PROVING_FOLLOWERS = new Set([
-        "to", "and", "or", "i", "you", "he", "she", "it", "we", "they",
-        "who", "which", "whom", "whose", "that",
-    ]);
     const verbLike = (word) => {
         if (!word)
             return false;
@@ -2453,28 +2665,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         const start = matchStart + (match[0].lastIndexOf(verb));
         pushIssue(issues, makeIssue("grammar-subject-verb-agreement", start, start + verb.length, verb, preserveCase(verb, toThirdSingular(verbLower)), "grammar", "high", "Check subject–verb agreement", "The verb should agree with the subject in number.", 0.88, preferences));
     }
-    // Comma splice before a demonstrative subject + be ("…, the other two
-    // are …"). The comma joins two independent clauses; the fix starts a new
-    // sentence. Narrow by construction: only this/that/these/those + a be
-    // verb, and only when the segment before the comma contains a finite verb
-    // — greetings and fragments ("Yes, this is fine") have none and are left
-    // alone. A preceding colon properly introduces the clause, and "that is
-    // to say" parentheticals are idiomatic, so both are excluded.
-    const FINITE_VERB_BEFORE_COMMA = /\b(am|is|are|was|were|be|been|being|has|have|had|do|does|did|can|could|shall|should|will|would|may|might|must)\b|[\p{L}]ed\b/iu;
-    // A leading subordinator or preposition ("If the text changed, the
-    // rewrite is rejected") makes the first half dependent, so the comma
-    // joins it to its main clause correctly — there is no splice. The
-    // opener can be a single word or a multi-word phrase ("Given that the
-    // server was down", "Based on the report", "Even though it failed"):
-    // the finite verb inside its complement does not make the first half an
-    // independent clause.
-    const SUBORDINATE_OPENER = /^\s*(?:(?:if|when|whenever|where|wherever|whoever|whatever|whichever|because|although|though|while|whereas|since|as|unless|until|after|before|once|whether|even|lest|provided|providing|supposing|assuming|given|considering|regarding|concerning|notwithstanding|despite|judging|speaking|looking|talking|seeing|according|compared|thanks|instead|regardless|based|owing|due|following|unlike|like|including|excluding|besides|beyond|versus|via|per|except|save|than|having|during|without|with|for|to|from|by|at|in|on|of|off|down|about|above|against|amid|atop|barring|circa|counting|excepting|minus|pace|past|pending|plus|post|respecting|sans|times|toward|towards|underneath|up|upon|within|worth|near|opposite|round|till|unto|inside|outside|between|among|amongst|around|behind|below|beneath|beside|across|along|through|throughout|over|under|into|onto)\b|(?:in\s+case|in\s+order|in\s+spite\s+of|in\s+addition\s+to|in\s+light\s+of|in\s+view\s+of|in\s+that|in\s+the\s+event|in\s+the\s+case|in\s+the\s+sense|in\s+the\s+hope|in\s+the\s+belief|in\s+the\s+knowledge|in\s+the\s+confidence|in\s+the\s+expectation|in\s+the\s+assumption|in\s+the\s+understanding|in\s+the\s+conviction|in\s+the\s+view|in\s+the\s+opinion|in\s+the\s+face|in\s+the\s+middle|in\s+terms\s+of|in\s+front\s+of|in\s+place\s+of|in\s+return\s+for|on\s+the\s+grounds|on\s+the\s+basis|on\s+the\s+understanding|on\s+the\s+condition|on\s+the\s+assumption|on\s+the\s+premise|on\s+the\s+theory|on\s+top\s+of|on\s+behalf\s+of|on\s+account\s+of|by\s+the\s+time|by\s+means\s+of|by\s+virtue\s+of|by\s+way\s+of|at\s+the\s+time|at\s+the\s+end|at\s+the\s+start|at\s+the\s+same\s+time|with\s+regard\s+to|with\s+respect\s+to|with\s+reference\s+to|with\s+what|for\s+the\s+sake\s+of|for\s+fear\s+that|for\s+fear\s+of|for\s+what|to\s+the\s+extent\s+that|to\s+the\s+degree\s+that|to\s+the\s+point\s+that|to\s+the\s+point\s+where|to\s+the\s+effect\s+that|now\s+that|so\s+that|every\s+time|each\s+time|any\s+time|next\s+time|last\s+time|the\s+moment|the\s+instant|the\s+minute|the\s+day|the\s+first\s+time|the\s+last\s+time|the\s+next\s+time|no\s+matter|that\s+said|that\s+being\s+said|all\s+things\s+considered|having\s+said\s+that|ahead\s+of|out\s+of|up\s+to|prior\s+to)\b)/iu;
-    // A leading parenthetical or prepositional phrase ("In fact, …", "On
-    // the whole, …", "Based on the report, …", "That said, …") is not part
-    // of the clause that follows it. Strip it before the opener check so a
-    // genuine splice after the phrase ("In fact, the server was down, the
-    // launch was delayed.") is still caught.
-    const LEADING_PARENTHETICAL = /^\s*(?:in\s+fact|in\s+short|in\s+brief|in\s+sum|in\s+conclusion|in\s+summary|in\s+general|in\s+particular|in\s+contrast|in\s+comparison|in\s+addition|in\s+reality|in\s+truth|in\s+fairness|in\s+hindsight|in\s+retrospect|in\s+effect|in\s+practice|in\s+theory|in\s+detail|in\s+full|in\s+part|in\s+person|in\s+public|in\s+private|in\s+secret|in\s+advance|in\s+turn|in\s+total|in\s+all|in\s+essence|in\s+a\s+nutshell|in\s+a\s+word|in\s+a\s+sense|in\s+a\s+way|in\s+some\s+ways|in\s+many\s+ways|in\s+most\s+cases|in\s+some\s+cases|in\s+any\s+case|in\s+either\s+case|in\s+that\s+case|in\s+this\s+case|in\s+the\s+same\s+way|in\s+the\s+same\s+vein|in\s+the\s+meantime|in\s+the\s+long\s+run|in\s+the\s+short\s+term|in\s+the\s+long\s+term|in\s+the\s+first\s+place|in\s+the\s+second\s+place|in\s+the\s+last\s+analysis|in\s+the\s+final\s+analysis|in\s+the\s+grand\s+scheme|in\s+the\s+end|in\s+the\s+past|in\s+the\s+future|in\s+the\s+beginning|in\s+other\s+words|in\s+my\s+opinion|in\s+my\s+view|in\s+response|in\s+reply|on\s+the\s+other\s+hand|on\s+the\s+contrary|on\s+the\s+whole|on\s+balance|on\s+average|on\s+occasion|on\s+purpose|on\s+second\s+thought|on\s+the\s+face\s+of\s+it|on\s+the\s+surface|at\s+first|at\s+last|at\s+least|at\s+most|at\s+once|at\s+present|at\s+the\s+moment|at\s+the\s+same\s+time|at\s+the\s+end\s+of\s+the\s+day|by\s+contrast|by\s+comparison|by\s+then|by\s+now|by\s+and\s+large|by\s+the\s+way|by\s+all\s+means|by\s+no\s+means|by\s+chance|by\s+mistake|by\s+accident|by\s+design|by\s+default|by\s+definition|by\s+extension|by\s+implication|by\s+inference|by\s+analogy|for\s+example|for\s+instance|for\s+now|for\s+once|for\s+the\s+most\s+part|for\s+the\s+time\s+being|for\s+all\s+intents\s+and\s+purposes|for\s+what\s+it's\s+worth|for\s+my\s+part|for\s+one\s+thing|for\s+another\s+thing|for\s+starters|for\s+a\s+start|for\s+a\s+change|for\s+the\s+record|for\s+the\s+sake\s+of\s+argument|to\s+be\s+fair|to\s+be\s+honest|to\s+be\s+frank|to\s+be\s+blunt|to\s+be\s+clear|to\s+be\s+sure|to\s+be\s+precise|to\s+be\s+exact|to\s+begin\s+with|to\s+start\s+with|to\s+sum\s+up|to\s+conclude|to\s+recap|to\s+reiterate|to\s+put\s+it\s+simply|to\s+put\s+it\s+mildly|to\s+put\s+it\s+another\s+way|to\s+say\s+the\s+least|to\s+some\s+extent|to\s+a\s+certain\s+extent|to\s+a\s+large\s+extent|to\s+that\s+end|to\s+this\s+end|to\s+that\s+effect|to\s+no\s+avail|to\s+my\s+surprise|to\s+my\s+knowledge|to\s+the\s+best\s+of\s+my\s+knowledge|to\s+the\s+contrary|to\s+the\s+point|to\s+the\s+letter|to\s+the\s+full|to\s+the\s+core|to\s+the\s+bone|to\s+the\s+hilt|to\s+the\s+max|to\s+the\s+nth\s+degree|to\s+the\s+tune\s+of|to\s+the\s+effect\s+that|to\s+the\s+extent\s+that|to\s+the\s+degree\s+that|to\s+the\s+point\s+where|to\s+the\s+point\s+that|to\s+the\s+extent\s+of|to\s+the\s+exclusion\s+of|to\s+the\s+detriment\s+of|to\s+the\s+benefit\s+of|to\s+the\s+advantage\s+of|to\s+the\s+disadvantage\s+of|to\s+the\s+satisfaction\s+of|to\s+the\s+delight\s+of|to\s+the\s+dismay\s+of|to\s+the\s+horror\s+of|to\s+the\s+surprise\s+of|to\s+the\s+amazement\s+of|to\s+the\s+astonishment\s+of|to\s+the\s+annoyance\s+of|to\s+the\s+irritation\s+of|to\s+the\s+frustration\s+of|to\s+the\s+disappointment\s+of|to\s+the\s+embarrassment\s+of|to\s+the\s+relief\s+of|to\s+the\s+joy\s+of|to\s+the\s+pleasure\s+of|to\s+the\s+amusement\s+of|to\s+the\s+entertainment\s+of|to\s+the\s+confusion\s+of|to\s+the\s+bewilderment\s+of|to\s+the\s+consternation\s+of|to\s+the\s+alarm\s+of|to\s+the\s+shock\s+of|to\s+the\s+horror\s+of|with\s+that|with\s+this|with\s+that\s+said|with\s+all\s+that|with\s+all\s+due\s+respect|of\s+course|of\s+all\s+things|of\s+all\s+people|of\s+all\s+places|of\s+all\s+times|of\s+all\s+the\s+nerve|of\s+all\s+the\s+cheek|of\s+all\s+the\s+luck|of\s+all\s+the\s+things|of\s+all\s+the\s+people|of\s+all\s+the\s+places|of\s+all\s+the\s+times|of\s+all\s+the\s+days|of\s+all\s+the\s+nights|of\s+all\s+the\s+weeks|of\s+all\s+the\s+months|of\s+all\s+the\s+years|of\s+all\s+the\s+moments|of\s+all\s+the\s+seconds|of\s+all\s+the\s+minutes|of\s+all\s+the\s+hours|of\s+all\s+the\s+mornings|of\s+all\s+the\s+afternoons|of\s+all\s+the\s+evenings|of\s+all\s+the\s+weekends|of\s+all\s+the\s+holidays|of\s+all\s+the\s+seasons|of\s+all\s+the\s+weather|of\s+all\s+the\s+traffic|of\s+all\s+the\s+gall|of\s+all\s+the\s+audacity|of\s+all\s+the\s+impudence|of\s+all\s+the\s+insolence|of\s+all\s+the\s+impertinence|of\s+all\s+the\s+presumption|of\s+all\s+the\s+effrontery|of\s+all\s+the\s+temerity|of\s+all\s+the\s+brass|that\s+said|that\s+being\s+said|all\s+things\s+considered|having\s+said\s+that|after\s+all|above\s+all)\s*,/iu;
     // A message written entirely without letter case has no sentence
     // conventions either (the terminal-stop rule already treats it that way),
     // and comma splices are normal rhythm in that register — flagging them
@@ -2530,17 +2720,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         const capitalised = demonstrative.charAt(0).toLocaleUpperCase() + demonstrative.slice(1);
         pushIssue(issues, makeIssue("punctuation-comma-splice", commaPosition, demonstrativeEnd, text.slice(commaPosition, demonstrativeEnd), `. ${capitalised}`, "punctuation", "medium", "Possible comma splice", "Two complete sentences are joined by a comma. Start a new sentence here.", 0.8, preferences));
     }
-    // Existential agreement ("There is three people", "There are a problem").
-    // There is a dummy subject: the verb agrees with the noun phrase after it.
-    // Only unambiguous shapes fire. The contracted "there's + plural" is
-    // idiomatic in casual speech and deliberately left alone (locked by an
-    // FP test); a bare "There is" has no such excuse. Mass and invariant
-    // nouns (fish, politics) and "no" determiners are never judged.
-    const EXISTENTIAL_PLURALS = new Set([
-        "these", "those", "several", "many", "few", "both", "multiple",
-        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-        "eleven", "twelve",
-    ]);
     for (const match of text.matchAll(/\b[Tt]here\s+(is)\s+([\p{L}'’-]+|\d+)/gu)) {
         const verb = match[1] ?? "";
         const followed = (match[2] ?? "").toLocaleLowerCase();
@@ -2551,13 +2730,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         const start = (match.index ?? 0) + (match[0].lastIndexOf(verb));
         pushIssue(issues, makeIssue("grammar-subject-verb-agreement", start, start + verb.length, verb, preserveCase(verb, "are"), "grammar", "high", "Check subject–verb agreement", "The verb should agree with the subject in number.", 0.92, preferences));
     }
-    // "There are a lot of reasons" and "a few/great many" are correct, so
-    // the a/an branch skips collective determiners; "one or two" takes the
-    // plural by proximity, so that "one" is skipped too.
-    const COLLECTIVE_AFTER_A = new Set([
-        "lot", "number", "couple", "few", "many", "group", "series", "range",
-        "total", "variety", "deal", "dozen", "hundred", "thousand", "million",
-    ]);
     for (const match of text.matchAll(/\b[Tt]here\s+(are)\s+(a|an|one|each|every|this|that)\b/giu)) {
         const verb = match[1] ?? "";
         const determiner = (match[2] ?? "").toLocaleLowerCase();
@@ -2569,18 +2741,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         const start = (match.index ?? 0) + (match[0].lastIndexOf(verb));
         pushIssue(issues, makeIssue("grammar-subject-verb-agreement", start, start + verb.length, verb, preserveCase(verb, "is"), "grammar", "high", "Check subject–verb agreement", "The verb should agree with the subject in number.", 0.92, preferences));
     }
-    // The object of a preposition coordinated with "I" ("between you and I",
-    // "he gave it to John and I"). A preposition always governs the objective
-    // case, so the stranded "I" is corrected to "me" — always lowercase, since
-    // a capitalised "I" never legitimately follows a coordinator here and
-    // preserveCase would produce "Me". When a verb follows the "I" the
-    // coordinator belongs to a new clause ("for work and I need a break"), so
-    // verb-followers are left alone.
-    const OBJECT_PREPOSITIONS = new Set([
-        "between", "for", "with", "to", "from", "by", "of", "about", "against",
-        "among", "around", "without", "toward", "towards", "upon", "via",
-        "including", "except", "besides",
-    ]);
     for (const match of scanText(/\b([\p{L}]+)\s+((?:you|me|him|her|us|them|[\p{L}][\p{L}'’-]*)(?:\s*,\s*[\p{L}][\p{L}'’-]*)*\s+(?:and|or)\s+)+(I)\b/gu, present.has("i"))) {
         if (!OBJECT_PREPOSITIONS.has((match[1] ?? "").toLocaleLowerCase()))
             continue;
@@ -2593,26 +2753,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         const start = (match.index ?? 0) + match[0].length - 1;
         pushIssue(issues, makeIssue("grammar-object-pronoun", start, start + 1, "I", "me", "grammar", "high", "Check the pronoun case", "After a preposition, use “me” (“between you and me”), not “I”.", 0.9, preferences));
     }
-    // Double comparatives and superlatives ("more better", "most biggest").
-    // "More"/"most" never precede an already-inflected form, so a curated
-    // set is enough — morphology alone would catch nouns like "water" and
-    // "power". Hyphenated compounds ("best-sellers") are excluded.
-    const DOUBLE_COMPARATIVES = new Set([
-        "better", "best", "worse", "worst", "lesser", "least",
-        "bigger", "biggest", "smaller", "smallest", "greater", "greatest",
-        "higher", "highest", "lower", "lowest", "larger", "largest",
-        "faster", "fastest", "stronger", "strongest", "longer", "longest",
-        "newer", "newest", "older", "oldest", "younger", "youngest",
-        "easier", "easiest", "happier", "happiest", "simpler", "simplest",
-        "earliest", "latest", "taller", "tallest", "shorter", "shortest",
-        "quicker", "quickest", "slower", "slowest", "sooner",
-        "louder", "loudest", "quieter", "quietest", "brighter",
-        "darker", "darkest", "warmer", "warmest", "colder", "coldest",
-        "harder", "hardest", "deeper", "deepest", "closer", "closest",
-        "wider", "widest", "cleaner", "cleanest", "cheaper", "cheapest",
-        "safer", "safest", "nicer", "nicest", "poorer", "poorest",
-        "richer", "richest",
-    ]);
     for (const match of text.matchAll(/\b(more|most|less|least)\s+([\p{L}][\p{L}'’-]*)(?!-)/giu)) {
         const trigger = match[1] ?? "";
         const adjective = match[2] ?? "";
@@ -2621,35 +2761,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         const start = match.index ?? 0;
         pushIssue(issues, makeIssue("grammar-double-comparative", start, start + match[0].length, match[0], preserveCase(trigger, adjective), "grammar", "high", "Remove the double comparative", `“${adjective}” already compares; drop “${trigger.toLocaleLowerCase()}”.`, 0.9, preferences));
     }
-    // Perfect forms take the past participle, never the simple past ("I have
-    // went" -> "gone", "could have saw" -> "seen"). Only forms where past
-    // and participle differ are listed, so correct writing ("have taken",
-    // "have cut") never matches. Guarded readings: determiners before
-    // tool-nouns ("have a saw"), bit-parts, lay members, dove-grey paint,
-    // hyphenated compounds, and Titlecase proper nouns. "rose" is deliberately
-    // absent: after have it is far more often a flower. "gotten" maps to
-    // "got", the en-GB form.
-    const HAVE_TO_PARTICIPLE = {
-        went: "gone", came: "come", became: "become", overcame: "overcome",
-        saw: "seen", took: "taken", mistook: "mistaken", undertook: "undertaken",
-        shook: "shaken", stole: "stolen", spoke: "spoken", broke: "broken",
-        chose: "chosen", drove: "driven", wrote: "written", rode: "ridden",
-        tore: "torn", wore: "worn", swore: "sworn", bore: "borne", born: "borne",
-        fell: "fallen", forgot: "forgotten", gave: "given", hid: "hidden",
-        withdrew: "withdrawn", underwent: "undergone", overtook: "overtaken",
-        ate: "eaten", drank: "drunk", swam: "swum", began: "begun", ran: "run",
-        sang: "sung", rang: "rung", sank: "sunk", sprang: "sprung",
-        stank: "stunk", shrank: "shrunk", blew: "blown", drew: "drawn",
-        flew: "flown", froze: "frozen", grew: "grown", knew: "known",
-        threw: "thrown", did: "done", woke: "woken", beat: "beaten",
-        bit: "bitten", lay: "lain", dove: "dived", gotten: "got",
-    };
-    const HAVE_PAST_PATTERN = Object.keys(HAVE_TO_PARTICIPLE).sort((a, b) => b.length - a.length).join("|");
-    // A determiner just before the verb ("have a saw") is the noun reading,
-    // never the perfect tense.
-    const DETERMINER_BEFORE_NOUN = /(?:^|[^\p{L}])(?:a|an|the|this|that|these|those|my|your|his|her|its|our|their|some|any|no|every|each|several|many|few|two|three|four|five|six|seven|eight|nine|ten|both|all|other|another|such|what|which|whose)\s+$/iu;
-    const BIT_PART_FOLLOWERS = new Set(["part", "role", "parts", "roles"]);
-    const LAY_MEMBER_FOLLOWERS = new Set(["member", "members", "person", "people", "reader", "readers"]);
     const isTitlecaseProperNoun = (word) => /^[A-Z][a-z]/u.test(word);
     const nextWordAfter = (position) => /^\s*([\p{L}']+)/u.exec(text.slice(position))?.[1]?.toLocaleLowerCase() ?? "";
     const pushHaveParticiple = (match) => {
@@ -2685,38 +2796,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         pushHaveParticiple(match);
     for (const match of scanText(new RegExp(`\\b[\\p{L}]+(?:['’]ve|['’]s|['’]d)(?:\\s+not\\b)?(?:\\s+(?:already|never|ever|just|recently|always|often|sometimes|rarely|still)\\b){0,2}\\s+(${HAVE_PAST_PATTERN})\\b`, "giu"), apostrophe))
         pushHaveParticiple(match);
-    // After do/does/did the verb is the base form ("didn't went" ->
-    // "didn't go"). Every key differs from its base, so correct writing
-    // never matches; Titlecase guards proper nouns ("Did Rose call?").
-    const DID_TO_BASE = {
-        went: "go", came: "come", saw: "see", took: "take", made: "make",
-        got: "get", knew: "know", thought: "think", felt: "feel",
-        became: "become", brought: "bring", began: "begin", kept: "keep",
-        held: "hold", wrote: "write", stood: "stand", heard: "hear",
-        meant: "mean", paid: "pay", met: "meet", ran: "run", sat: "sit",
-        spoke: "speak", drove: "drive", broke: "break", chose: "choose",
-        wore: "wear", tore: "tear", fell: "fall", forgot: "forget",
-        gave: "give", hid: "hide", rode: "ride", rang: "ring", rose: "rise",
-        sank: "sink", sang: "sing", shook: "shake", shot: "shoot",
-        slept: "sleep", slid: "slide", stole: "steal", stuck: "stick",
-        struck: "strike", swore: "swear", swept: "sweep", swung: "swing",
-        threw: "throw", woke: "wake", won: "win", lost: "lose", sold: "sell",
-        sent: "send", spent: "spend", built: "build", lent: "lend",
-        said: "say", did: "do", done: "do", had: "have",
-        has: "have", was: "be", were: "be", been: "be", ate: "eat",
-        drank: "drink", swam: "swim", blew: "blow", drew: "draw",
-        flew: "fly", froze: "freeze", grew: "grow", withdrew: "withdraw",
-        undertook: "undertake", mistook: "mistake", bore: "bear", bit: "bite",
-        dug: "dig", found: "find", founded: "found",
-        stung: "sting", strung: "string", flung: "fling",
-        clung: "cling", slung: "sling", hung: "hang", wept: "weep",
-        crept: "creep", dreamt: "dream", learnt: "learn", burnt: "burn",
-        spoilt: "spoil", spelt: "spell", spilt: "spill", smelt: "smell",
-        knelt: "kneel", dealt: "deal", shone: "shine", lit: "light",
-        led: "lead", laid: "lay", lain: "lie", dove: "dive", pled: "plead",
-        gotten: "get",
-    };
-    const DID_PAST_PATTERN = Object.keys(DID_TO_BASE).sort((a, b) => b.length - a.length).join("|");
     for (const match of text.matchAll(new RegExp(`\\b(?:do|does|did|don't|doesn't|didn't|don’t|doesn’t|didn’t)(?:\\s+not\\b)?(?:\\s+[\\p{L}][\\p{L}'’-]*\\b)?\\s+(${DID_PAST_PATTERN})\\b`, "giu"))) {
         const past = match[1] ?? "";
         const pastLower = past.toLocaleLowerCase();
@@ -2745,39 +2824,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         const start = (match.index ?? 0) + (match[0]?.lastIndexOf(seen) ?? 0);
         pushIssue(issues, makeIssue("grammar-verb-participle", start, start + seen.length, seen, preserveCase(seen, "saw"), "grammar", "high", "Check the verb form", `“Seen” needs “have” (“have seen”); on its own, use “saw” (“${pronoun} saw”).`, 0.9, preferences));
     }
-    // Singular distributives take singular verbs ("each have" -> "has",
-    // "everyone don't" -> "doesn't"). The verb list is closed: only plural
-    // verb forms match, so correct singulars never fire. Guards: time
-    // adverbials ("every day do your best"), reciprocals ("each other"),
-    // plural middle nouns (a determiner error, not a verb error), neither/nor
-    // inversion ("neither have I"), mandative subjunctives ("require each
-    // have"), and hypothetical "were".
-    const EACH_BASES = [
-        "want", "need", "like", "love", "hate", "know", "think", "feel",
-        "seem", "appear", "believe", "consider", "prefer", "remember",
-        "forget", "try", "study", "carry", "worry", "hurry", "cry",
-        "fly", "say", "pay", "play", "stay", "enjoy", "agree", "see",
-        "make", "take", "come", "run", "get", "find", "follow", "help",
-        "work", "move", "start", "end", "mean", "leave", "change",
-        "grow", "belong", "speak", "drive", "eat", "drink", "stand",
-        "cover", "vary", "require", "provide", "offer", "include",
-        "contain", "remain", "show", "tell", "use", "keep", "write", "build",
-    ];
-    const EACH_VERB_PATTERN = ["haven't", "don't", "have", "are", "were", "do", ...EACH_BASES].join("|");
-    const EACH_TIME_WORDS = new Set(["day", "days", "morning", "evening", "night", "week", "weeks", "month", "months", "year", "years", "time"]);
-    // A bare "each" before a verb that is also a noun ("each change", "each
-    // build", "each make of car") is usually a determiner + noun phrase, not
-    // the pronoun "each" + verb. Only a direct object after the candidate
-    // proves the verb frame ("each change their mind", "each need a break");
-    // an auxiliary, preposition, relative, conjunction or end of clause is
-    // the noun phrase's own predicate or modifier ("each change is reviewed",
-    // "each change to the document", "each change and each update").
-    const EACH_OBJECT_FOLLOWERS = new Set([
-        "a", "an", "the", "my", "your", "his", "her", "its", "our", "their",
-        "me", "you", "him", "us", "them", "it",
-    ]);
-    const EACH_BASE_VERBS = new Set(EACH_BASES);
-    const EACH_TO_SINGULAR = { have: "has", are: "is", were: "was", do: "does", "don't": "doesn't", "haven't": "hasn't" };
     for (const match of text.matchAll(new RegExp(`\\b(each|everyone|everybody|anyone|anybody|someone|somebody|nobody|every\\s+one|no\\s+one|any\\s+one|either|neither)\\b((?:\\s+of\\b(?:\\s+(?:the\\b)?[\\p{L}']+){1,3})?)((?:\\s+[\\p{L}']+){0,2}?)\\s+(${EACH_VERB_PATTERN})\\b`, "giu"))) {
         const keyword = (match[1] ?? "").toLocaleLowerCase().replace(/\s+/gu, " ");
         const ofPhrase = match[2] ?? "";
@@ -2850,28 +2896,12 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         const start = (match.index ?? 0) + (match[0]?.lastIndexOf(noun) ?? 0);
         pushIssue(issues, makeIssue("grammar-determiner-agreement", start, start + noun.length, noun, preserveCase(noun, fixed), "grammar", "high", "Check determiner–noun agreement", `“${demonstrative}” needs the ${pluralDemonstrative ? "plural" : "singular"} (“${pluralDemonstrative ? "these kinds" : "this kind"} of …”).`, 0.9, preferences));
     }
-    const PLURAL_ONLY_TO_SINGULAR = {
-        phenomena: "phenomenon", criteria: "criterion", theses: "thesis",
-        analyses: "analysis", hypotheses: "hypothesis", parentheses: "parenthesis",
-        strata: "stratum", oases: "oasis",
-    };
     for (const match of text.matchAll(/\b(a|an)\s+(phenomena|criteria|theses|analyses|hypotheses|parentheses|strata|oases)\b/giu)) {
         const noun = match[2] ?? "";
         const fixed = PLURAL_ONLY_TO_SINGULAR[noun.toLocaleLowerCase()] ?? noun;
         const start = (match.index ?? 0) + (match[0]?.lastIndexOf(noun) ?? 0);
         pushIssue(issues, makeIssue("grammar-determiner-agreement", start, start + noun.length, noun, preserveCase(noun, fixed), "grammar", "high", "Check determiner–noun agreement", `“A” takes the singular (“a ${fixed.toLocaleLowerCase()}”), not the plural.`, 0.9, preferences));
     }
-    const ONE_OF_THE_TO_PLURAL = {
-        reason: "reasons", problem: "problems", issue: "issues", thing: "things",
-        way: "ways", day: "days", week: "weeks", month: "months", year: "years",
-        man: "men", woman: "women", child: "children", mistake: "mistakes",
-        factor: "factors", cause: "causes", feature: "features", benefit: "benefits",
-        risk: "risks", challenge: "challenges", question: "questions",
-        book: "books", film: "films", song: "songs", student: "students",
-        member: "members", employee: "employees", customer: "customers",
-        company: "companies", city: "cities", country: "countries", place: "places",
-        time: "times", part: "parts", aspect: "aspects",
-    };
     for (const match of text.matchAll(/\bone\s+of\s+the\s+(reason|problem|issue|thing|way|day|week|month|year|man|woman|child|mistake|factor|cause|feature|benefit|risk|challenge|question|book|film|song|student|member|employee|customer|company|city|country|place|time|part|aspect)\b/giu)) {
         const noun = match[1] ?? "";
         const fixed = ONE_OF_THE_TO_PLURAL[noun.toLocaleLowerCase()] ?? noun;
@@ -2894,17 +2924,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         const start = (match.index ?? 0) + (match[0]?.lastIndexOf(who) ?? 0);
         pushIssue(issues, makeIssue("grammar-object-pronoun", start, start + who.length, who, preserveCase(who, "whom"), "grammar", "high", "Check the pronoun case", "After a preposition, use “whom” (“to whom I spoke”) in formal writing, not “who”.", 0.88, preferences));
     }
-    // The subject mirror of the between-you-and-I rule: "John and me went"
-    // and clause-initial "Me and John went" take "I", as does the
-    // hypercorrect "John and myself attended". Prepositional objects ("for
-    // John and me, yesterday was hard") and transitive governors ("tell John
-    // and me lies") are skipped by checking what stands before the name; a
-    // verb must follow the pronoun, otherwise the phrase is a fragment.
-    const SUBJECT_PRONOUN_GOVERNORS = new Set([
-        ...TRANSITIVE_GOVERNORS, "tell", "told", "show", "showed", "teach",
-        "taught", "offer", "offered", "promise", "promised", "pay", "paid",
-        "wish", "grant", "granted",
-    ]);
     const subjectNameIsGoverned = (nameStart) => {
         if (isPrepositionalObject(text, nameStart))
             return true;
@@ -3003,14 +3022,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         const start = (match.index ?? 0) + (match[0]?.lastIndexOf(because) ?? 0);
         pushIssue(issues, makeIssue("grammar-reason-is-because", start, start + because.length, because, preserveCase(because, "that"), "grammar", "high", "Check the sentence structure", `Use “that” after “the reason is” (“the reason is that …”), not “because”.`, 0.88, preferences));
     }
-    // Possessive pronouns never take an apostrophe ("its'" -> "its"). A
-    // word that directly follows an opening quote ('its') is quoted speech —
-    // writers quote a word to discuss it — not a typo, so it is left alone.
-    // A genuine typo never abuts an opening quote.
-    const POSSESSIVE_NO_APOSTROPHE = {
-        "its'": "its", "your's": "yours", "our's": "ours", "their's": "theirs", "her's": "hers",
-    };
-    const QUOTE_CHARS = new Set(["'", "’", '"', "“", "”", "‘", "«", "»"]);
     for (const match of text.matchAll(/\b(its'|your's|our's|their's|her's)(?![\p{L}])/giu)) {
         const original = match[1] ?? "";
         const start = (match.index ?? 0) + (match[0]?.indexOf(original) ?? 0);
@@ -3020,12 +3031,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         const fixed = POSSESSIVE_NO_APOSTROPHE[original.toLocaleLowerCase()] ?? original;
         pushIssue(issues, makeIssue("grammar-possessive-apostrophe", start, start + original.length, original, preserveCase(original, fixed), "grammar", "high", "Check the apostrophe", `Possessive pronouns never take an apostrophe (“${fixed.toLocaleLowerCase()}”, not “${original.toLocaleLowerCase()}”).`, 0.95, preferences));
     }
-    // Countable nouns take "fewer"/"many"/"number", not "less"/
-    // "much"/"amount". The noun list is closed, mass nouns never match, and
-    // the idiomatic frames ("less than five", "one less thing", "much
-    // less", "a less ...") are skipped.
-    const COUNTABLE_PLURALS = ["people", "children", "men", "women", "cars", "mistakes", "errors", "problems", "issues", "options", "choices", "things", "items", "cases", "members", "workers", "students", "pupils", "patients", "customers", "clients", "guests", "visitors", "words", "pages", "minutes", "hours", "days", "weeks", "months", "years", "deaths", "injuries", "accidents", "crimes", "jobs", "houses", "homes", "shops", "stores", "schools", "hospitals", "dogs", "cats", "birds", "trees", "flowers", "books", "films", "songs", "girls", "boys"];
-    const COUNTABLE_PATTERN = COUNTABLE_PLURALS.join("|");
     for (const match of text.matchAll(new RegExp(`\\b(less)\\s+(${COUNTABLE_PATTERN})\\b`, "giu"))) {
         const less = match[1] ?? "";
         const before = contextBefore(text, match.index ?? 0);
@@ -3047,9 +3052,6 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
             continue;
         pushIssue(issues, makeIssue("grammar-many-much", match.index ?? 0, (match.index ?? 0) + much.length, much, preserveCase(much, "many"), "grammar", "high", "Check much vs many", `Use “many” with countable nouns (“many ${(match[3] ?? "items").toLocaleLowerCase()}”); “much” is for uncountables (“much time”).`, 0.9, preferences));
     }
-    const UNCOUNTABLE_TO_SINGULAR = {
-        informations: "information", advices: "advice", furnitures: "furniture", equipments: "equipment", luggages: "luggage",
-    };
     for (const match of text.matchAll(/\b(many)\s+(informations|advices|furnitures|equipments|luggages)\b/giu)) {
         const many = match[1] ?? "";
         const noun = match[2] ?? "";

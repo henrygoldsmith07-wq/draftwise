@@ -1792,6 +1792,7 @@ const IRREGULAR_PAST_VERBS = new Set([
     "put", "cut", "set", "let", "hit", "shut", "hurt", "read", "spread",
     "split", "burst", "cast", "thrust", "bet", "quit", "cost", "rid",
 ]);
+const NO_MATCHES = [];
 function findConfusedWords(text, preferences) {
     const issues = [];
     const patterns = [
@@ -2177,6 +2178,12 @@ function inHypotheticalClause(text, position) {
 }
 function findPrecisionGrammarIssues(text, preferences, document = parseDocument(text)) {
     const issues = [];
+    const lowerText = text.toLocaleLowerCase();
+    const present = new Set();
+    for (const match of lowerText.matchAll(/\b(i|me|myself|seen|who)\b/g))
+        present.add(match[1] ?? "");
+    const apostrophe = text.includes("'") || text.includes("’");
+    const scanText = (pattern, gate) => (gate ? text.matchAll(pattern) : NO_MATCHES);
     for (const match of text.matchAll(/\b(the|a|an|this|that|my|your)\s+\1\b/giu)) {
         const start = match.index ?? 0;
         const duplicate = match[1] ?? "";
@@ -2567,7 +2574,7 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         "among", "around", "without", "toward", "towards", "upon", "via",
         "including", "except", "besides",
     ]);
-    for (const match of text.matchAll(/\b([\p{L}]+)\s+((?:you|me|him|her|us|them|[\p{L}][\p{L}'’-]*)(?:\s*,\s*[\p{L}][\p{L}'’-]*)*\s+(?:and|or)\s+)+(I)\b/gu)) {
+    for (const match of scanText(/\b([\p{L}]+)\s+((?:you|me|him|her|us|them|[\p{L}][\p{L}'’-]*)(?:\s*,\s*[\p{L}][\p{L}'’-]*)*\s+(?:and|or)\s+)+(I)\b/gu, present.has("i"))) {
         if (!OBJECT_PREPOSITIONS.has((match[1] ?? "").toLocaleLowerCase()))
             continue;
         const pronoun = match[3] ?? "";
@@ -2669,7 +2676,7 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
     };
     for (const match of text.matchAll(new RegExp(`\\b(?:have|has|had|having|haven't|hasn't|hadn't)(?:\\s+not\\b)?(?:\\s+[\\p{L}][\\p{L}'’-]*\\b)?(?:\\s+(?:already|never|ever|just|recently|always|often|sometimes|rarely|still)\\b){0,2}\\s+(${HAVE_PAST_PATTERN})\\b`, "giu")))
         pushHaveParticiple(match);
-    for (const match of text.matchAll(new RegExp(`\\b[\\p{L}]+(?:['’]ve|['’]s|['’]d)(?:\\s+not\\b)?(?:\\s+(?:already|never|ever|just|recently|always|often|sometimes|rarely|still)\\b){0,2}\\s+(${HAVE_PAST_PATTERN})\\b`, "giu")))
+    for (const match of scanText(new RegExp(`\\b[\\p{L}]+(?:['’]ve|['’]s|['’]d)(?:\\s+not\\b)?(?:\\s+(?:already|never|ever|just|recently|always|often|sometimes|rarely|still)\\b){0,2}\\s+(${HAVE_PAST_PATTERN})\\b`, "giu"), apostrophe))
         pushHaveParticiple(match);
     // After do/does/did the verb is the base form ("didn't went" ->
     // "didn't go"). Every key differs from its base, so correct writing
@@ -2725,7 +2732,7 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
     // the participle needs its auxiliary. Adjacency is the whole test — "I
     // have seen" and "rarely seen" never match because have (or an adverb)
     // stands between.
-    for (const match of text.matchAll(/\b(i|you|he|she|it|we|they|who)\s+(seen)\b/giu)) {
+    for (const match of scanText(/\b(i|you|he|she|it|we|they|who)\s+(seen)\b/giu, present.has("seen"))) {
         const pronoun = match[1] ?? "";
         const seen = match[2] ?? "";
         const start = (match.index ?? 0) + (match[0]?.lastIndexOf(seen) ?? 0);
@@ -2873,7 +2880,7 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
     // Formal "whom" after a preposition ("the person to who I spoke" ->
     // "whom"). A following apostrophe ("who's", "who'd") is never this
     // construction.
-    for (const match of text.matchAll(/\b(to|for|with|by|from|of|about|on|upon|against|among|between|without|toward|towards|under|over)\s+(who)\b(?!['’])/giu)) {
+    for (const match of scanText(/\b(to|for|with|by|from|of|about|on|upon|against|among|between|without|toward|towards|under|over)\s+(who)\b(?!['’])/giu, present.has("who"))) {
         if (registerVoiceFixesSkip)
             break;
         const who = match[2] ?? "";
@@ -2908,7 +2915,7 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         const next = nextWordAfter(position);
         return SUBJECT_SLOT_AUX.has(next) || verbLike(next) || IRREGULAR_PAST_VERBS.has(next);
     };
-    for (const match of text.matchAll(/\b([\p{L}][\p{L}'’-]*)\s+and\s+(me)\b/giu)) {
+    for (const match of scanText(/\b([\p{L}][\p{L}'’-]*)\s+and\s+(me)\b/giu, present.has("me"))) {
         if (registerVoiceFixesSkip)
             break;
         const name = match[1] ?? "";
@@ -2933,7 +2940,7 @@ function findPrecisionGrammarIssues(text, preferences, document = parseDocument(
         const original = text.slice(meStart, phraseEnd);
         pushIssue(issues, makeIssue("grammar-subject-pronoun", meStart, phraseEnd, original, `${name} and I`, "grammar", "high", "Check the pronoun case", `Start with “${name} and I” as the subject, not “me”.`, 0.9, preferences));
     }
-    for (const match of text.matchAll(/\b([\p{L}][\p{L}'’-]*)\s+and\s+(myself)\b/giu)) {
+    for (const match of scanText(/\b([\p{L}][\p{L}'’-]*)\s+and\s+(myself)\b/giu, present.has("myself"))) {
         if (registerVoiceFixesSkip)
             break;
         const nameStart = (match.index ?? 0) + (match[0]?.indexOf(match[1] ?? "") ?? 0);

@@ -194,13 +194,19 @@ export function findConfusedWords(text: string, preferences: StylePreferences) {
     // rescan a long whitespace run quadratically in V8.
     [/(?:\b(if|whether)\s+you\s+)?\b(could)\s+care\s+less\b/giu, "couldn't", "grammar-idiom-care-less", "The idiom is “couldn’t care less” (caring is impossible), not “could care less”.", 2],
   ];
+  // A draft that never contains a pattern's anchor word cannot match it; skipping the
+  // 75 full-text scans whose anchor is missing keeps the pass cheap on most drafts.
+  const lowerText = text.toLocaleLowerCase();
+  const hasTrigger = (trigger: string) => !trigger || trigger.split("|").some((word) => lowerText.includes(word));
+  const triggers = ["your","your","your","its","its","its","your","its","their","there","then","of","affect","effect","to","too","advice","advise","loose","ought","different","who's","bare","pour","tow","reign","reign","interest|curiosity","phase","phased","hone","seeded","baited","same","intensive","extract","havoc","coarse","coarse","piece","piece","right","roll","teaming","weather","desert","angel","medal","mettle","meddle","marshal","lose","loose","breathe","breath","devise","devise","compliment","complement","complement","discreet","discrete","council","counsel","principal","principle","stationery","stationary","sight","jacket","apart","everyday","everyday","irregardless","care less"];
   // In a draft written entirely without letter case the writer has abandoned
   // apostrophes along with capitals, so suggesting one back ("its" ->
   // "it's", "your" -> "you're") is register noise: the same draft writes
   // "dont" and "i" without one. Letter-level confusions (their/there,
   // than/then) are still checked. See isUncasedDraft.
   const uncasedConfusion = isUncasedDraft(text);
-  for (const [pattern, replacement, ruleId, explanation, groupIndex = 1] of patterns) {
+  for (const [index, [pattern, replacement, ruleId, explanation, groupIndex = 1]] of patterns.entries()) {
+    if (!hasTrigger(triggers[index] ?? "")) continue;
     if (uncasedConfusion && (ruleId === "grammar-confused-its" || ruleId === "grammar-confused-your")) continue;
     for (const match of text.matchAll(pattern)) {
       // The prefix capture marks the literal ability reading to leave alone.

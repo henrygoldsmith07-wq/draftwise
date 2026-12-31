@@ -37,6 +37,8 @@ jobs:
       - run: npm run evaluate -- --strict
       - run: npm run evaluate:triage:offline -- --strict
       - run: npm run lint
+      - name: Check recurring UI miss classes
+        run: node scripts/check-miss-classes.mjs
       - run: npm run extension:build
       - run: git diff --exit-code -- extension/shared-analysis.js extension/shared-provider.js
       - name: Run production build
